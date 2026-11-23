@@ -33,3 +33,9 @@ body[data-view="notes"] #main,body[data-view="calendar"] #main{overflow:hidden;s
  #notesView>.page-head,#notesView>.search-wrap{margin-bottom:6px}
  #notesView>.filter-row{margin-bottom:4px;padding-bottom:4px}
 }
+
+.attachment-body{flex:1;min-width:0}
+.attachment .attachment-download{display:block;min-height:44px;max-width:100%;padding:6px 0;border:0;background:none;color:var(--ink);text-align:left;white-space:normal;overflow-wrap:anywhere;text-decoration:underline;font-size:1rem}
+.attachment-download[aria-busy="true"]{cursor:progress;text-decoration:none}
+.attachment-status{overflow-wrap:anywhere}
+.attachment-status:empty{display:none}

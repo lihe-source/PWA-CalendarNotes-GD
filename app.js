@@ -1,13 +1,14 @@
 import {initializeStore,setScope,getScope,all,put,getMeta,setMeta,listQueue,applyRemote,replaceSnapshot,readLegacy,migrateLegacy,acknowledge,guestRecords} from './db.js';
 import {api,getAccessToken,getSessionToken,saveRemote,deleteRemote,flushQueue} from './api.js';
 import {restoreSession,resumeAuthentication,getAuthState,refreshAccess,prepareLogin,login,logout,getAuthConfig} from './auth.js';
-import {extractFolderId,ensureAppFolders,getOrCreateItemFolder,uploadFile,uploadJson,listLatestBackups,downloadJson} from './google-drive.js';
+import {extractFolderId,ensureAppFolders,getOrCreateItemFolder,uploadFile,uploadJson,listLatestBackups,downloadJson,downloadAttachment} from './google-drive.js';
 import {enablePush,subscriptionState,disconnectPush,testPush} from './push.js';
 import {getTaiwanHoliday,TAIWAN_HOLIDAY_OFFICIAL_YEARS} from './holidays.js';
 import {occursOn,occurrenceAt,zonedParts,dateKeyInZone,fromZoned,validTimezone} from './recurrence.js';
 const cfg=window.APP_CONFIG,$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const state={events:[],notes:[],profile:null,workspace:null,members:[],view:'calendar',filter:'all',selected:'',year:0,month:0,timezone:cfg.DEFAULT_TIMEZONE,driveRoot:'',folders:null,categories:['工作','會議','生活'],editing:null,saving:false,restoring:false,backingUp:false,syncing:false,lastSync:null,authReady:false,authBusy:false};
 let connectionPromise=null,syncPromise=null,toastTimer,legacy=null,uploadController=null,pendingRestore=null,registration=null,updatePromise=null,waitingVersion='',draftTimer,lastMembersAt=0;
+let attachmentDownload=null;
 const icon=name=>`<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const connected=()=>!!(getAccessToken()||getSessionToken());
@@ -143,8 +144,43 @@ function dateTimeHtml(prefix,label,value,optional=false){const p=value?zonedPart
 function readDateTime(prefix,optional=false){const value=$('#'+prefix+'Date').value;if(!value&&optional)return null;if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new Error('請設定有效日期');const [year,month,day]=value.split('-').map(Number);const d=fromZoned({year,month,day,hour:Number($('#'+prefix+'Hour').value),minute:Number($('#'+prefix+'Minute').value),second:0},state.timezone);if(!d)throw new Error('此時間在指定時區不存在，請調整日期或時間');return d.toISOString()}
 function setDateTime(prefix,value){const p=zonedParts(value,state.timezone);$('#'+prefix+'Date').value=dateKey(p.year,p.month,p.day);$('#'+prefix+'Hour').value=p.hour;$('#'+prefix+'Minute').value=p.minute;}
 function categoryHtml(value=''){return `<label for="fCategory">分類</label><div class="input-action"><input id="fCategory" list="categoryOptions" value="${esc(value)}" maxlength="40" placeholder="搜尋或輸入分類"><button id="editorNewCategory" type="button" class="secondary" aria-label="加入分類">＋</button></div><datalist id="categoryOptions">${state.categories.map(c=>`<option value="${esc(c)}"></option>`).join('')}</datalist>`}
-function safeAttachmentUrl(a){return /^[A-Za-z0-9_-]+$/.test(a.id||'')?`https://drive.google.com/file/d/${a.id}/view`:'#';}
-function attachmentsHtml(items){return `<div class="attachment-list" id="editorAttachments">${items.map(a=>`<div class="attachment">${icon('clip')}<a href="${safeAttachmentUrl(a)}" target="_blank" rel="noopener noreferrer">${esc(a.name||'附件')}</a><span class="meta">${bytes(a.size)}</span></div>`).join('')}</div><label for="fFiles">新增照片／附件</label><input class="upload-input" id="fFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"><p class="hint">文字先儲存；附件需要登入並連線。中斷時可重試。</p>`}
+function attachmentRows(items){return items.map((a,i)=>`<div class="attachment">${icon('clip')}<div class="attachment-body"><button class="attachment-download" type="button" data-attachment-index="${i}" aria-label="下載 ${esc(a.name||'附件')}">${esc(a.name||'附件')}</button><p class="attachment-status hint" role="status"></p></div><span class="meta">${bytes(a.size)}</span></div>`).join('')}
+function attachmentsHtml(items){return `<div class="attachment-list" id="editorAttachments">${attachmentRows(items)}</div><label for="fFiles">新增照片／附件</label><input class="upload-input" id="fFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"><p class="hint">點附件名稱可直接下載。上傳會先儲存文字；附件需登入並連線。</p>`}
+async function saveAttachmentDownload(button){
+  const editor=state.editing,scope=getScope(),account=state.profile?.sub;
+  const item=editor?.item.attachment_meta?.[Number(button.dataset.attachmentIndex)];
+  if(!item)return;
+  const message=button.parentElement.querySelector('.attachment-status');
+  if(attachmentDownload){if(attachmentDownload.button!==button)message.textContent='另一個附件正在下載，請稍候。';return;}
+  if(!navigator.onLine){message.textContent='目前離線，請連線後再下載。';return;}
+  const controller=new AbortController();
+  const job={button,controller};attachmentDownload=job;
+  button.setAttribute('aria-disabled','true');button.setAttribute('aria-busy','true');message.textContent='正在從 Google Drive 下載…';
+  const check=()=>{if(state.editing!==editor||getScope()!==scope||state.profile?.sub!==account||!button.isConnected)throw new DOMException('已取消下載','AbortError');};
+  try{
+    const {blob,name,extension}=await downloadAttachment(item.id,{signal:controller.signal,check});check();
+    let filename=String(name||item.name||'附件').replace(/[\/\\\u0000-\u001F\u007F]/g,'_').trim();
+    if(!filename||filename==='.'||filename==='..')filename='附件';
+    if(extension&&!filename.toLowerCase().endsWith(extension))filename+=extension;
+    const url=URL.createObjectURL(new Blob([blob],{type:'application/octet-stream'}));
+    const link=document.createElement('a');link.href=url;link.download=filename;link.hidden=true;
+    button.closest('dialog').append(link);link.click();link.remove();
+    // Safari may read the object URL after click dispatch; do not revoke it immediately.
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    message.textContent='已交給瀏覽器儲存。';
+  }catch(e){
+    if(e.name==='AbortError')return;
+    message.textContent=e.status===403?'無法下載：沒有下載權限，或 Google Drive 限制此檔案。':
+      e.status===404?'找不到附件，或目前帳號無法存取。':
+      e.status===401||e.message==='GOOGLE_LOGIN_REQUIRED'?'Google 授權已失效，請在設定重新登入後再試。':
+      e.name==='TimeoutError'?'附件下載逾時，請確認網路後再試。':
+      e instanceof TypeError?'無法連線到 Google Drive，請確認網路或公司網路限制後再試。':
+      e.status?'Google Drive 暫時無法下載此附件，請稍後再試。':friendly(e);
+  }finally{
+    if(attachmentDownload===job)attachmentDownload=null;
+    button.removeAttribute('aria-disabled');button.removeAttribute('aria-busy');
+  }
+}
 async function openEditor(kind,item=null){
   if(state.restoring||state.saving)return;
   let draft=item?null:await getMeta('draft:'+kind,null);if(draft&&state[kind].some(x=>x.id===draft.id)){await setMeta('draft:'+kind,null);draft=null}const restored=!!draft;if(draft)item=draft;
@@ -155,6 +191,7 @@ async function openEditor(kind,item=null){
   if(kind==='events')content+=`<div class="check-row"><label><input id="fAllDay" type="checkbox" ${value.all_day?'checked':''}>全天</label><label><input id="fCompleted" type="checkbox" ${value.completed?'checked':''}>已完成</label></div>${dateTimeHtml('fStart','開始',value.start_at)}${dateTimeHtml('fEnd','結束',value.all_day&&value.end_at?new Date(Date.parse(value.end_at)-1).toISOString():(value.end_at||new Date(Date.parse(value.start_at)+3600000).toISOString()))}${categoryHtml(value.category)}<label>提醒</label><div class="check-row">${[[0,'準時'],[10,'10 分鐘前'],[60,'1 小時前'],[1440,'1 天前'],[10080,'1 週前']].map(([n,t])=>`<label><input type="checkbox" name="reminder" value="${n}" ${(value.reminder_minutes||[]).includes(n)?'checked':''}>${t}</label>`).join('')}</div><details class="editor-section" ${value.repeat_rule||value.location||value.description?'open':''}><summary>更多選項</summary><label for="fRepeat">重複</label><select id="fRepeat"><option value="">不重複</option><option value="daily">每天</option><option value="weekly">每週</option><option value="monthly">每月</option><option value="yearly">每年</option></select><label for="fLocation">地點</label><input id="fLocation" maxlength="500" value="${esc(value.location)}"><label for="fDescription">說明</label><textarea id="fDescription" maxlength="30000">${esc(value.description)}</textarea></details>`;
   else content+=`<label for="fContent">內容</label><textarea id="fContent" maxlength="60000" rows="6">${esc(value.content)}</textarea>${categoryHtml(value.category)}<label for="fTags">標籤（以逗號分隔）</label><input id="fTags" value="${esc((value.tags||[]).join(', '))}"><div class="check-row"><label><input id="fPinned" type="checkbox" ${value.pinned?'checked':''}>置頂</label><label><input id="fCompleted" type="checkbox" ${value.completed?'checked':''}>已完成</label></div>${dateTimeHtml('fReminderAt','提醒時間',value.reminder_at,true)}`;
   $('#editorFields').innerHTML=content+attachmentsHtml(value.attachment_meta||[]);$('#uploadPanel').classList.add('hidden');
+  $('#editorAttachments').onclick=e=>{const button=e.target.closest('button[data-attachment-index]');if(button)task(()=>saveAttachmentDownload(button))};
   $('#editorNewCategory').onclick=()=>task(async()=>{const c=$('#fCategory').value.trim();if(!c)return;if(!state.categories.includes(c)){state.categories.push(c);await setMeta('categories',state.categories);renderCategories();await savePreferences();$('#categoryOptions').innerHTML=state.categories.map(c=>`<option value="${esc(c)}"></option>`).join('');toast('已加入分類')}});
   if(kind==='events'){
     $('#fRepeat').value=value.repeat_rule||'';let autoEnd=!state.editing.existing;
@@ -162,7 +199,7 @@ async function openEditor(kind,item=null){
     const toggle=()=>{const checked=$('#fAllDay').checked;for(const prefix of ['fStart','fEnd'])for(const part of ['Hour','Minute'])$('#'+prefix+part).disabled=checked};$('#fAllDay').onchange=toggle;toggle();
   }
   $('#editorFields').oninput=()=>{state.editing.dirty=true;clearTimeout(draftTimer);draftTimer=setTimeout(()=>{task(persistDraft)},350)};
-  if(state.workspace?.role==='viewer')$('#editorFields').querySelectorAll('input,textarea,select,button').forEach(x=>x.disabled=true);
+  if(state.workspace?.role==='viewer')$('#editorFields').querySelectorAll('input,textarea,select,button:not(.attachment-download)').forEach(x=>x.disabled=true);
   renderSettings();setupViewport();editorOpener=document.activeElement;$('#editorDialog').showModal();$('#editorFields').scrollTop=0;if(restored)toast('已載入上次未完成的草稿');
 }
 function readEditor(validate=true){
@@ -176,7 +213,7 @@ function readEditor(validate=true){
 }
 async function persistDraft(){if(!state.editing||!state.editing.dirty||state.saving||state.editing.existing)return;try{const item=readEditor(false);await setMeta('draft:'+state.editing.kind,item)}catch{/* Invalid partial time fields stay visible until corrected. */}}
 let editorOpener=null;
-function closeEditorDialog(){document.activeElement?.blur();$('#editorDialog').close();const o=editorOpener;editorOpener=null;const el=o&&o!==document.body&&o.isConnected&&o.getClientRects().length?o:(state.view==='notes'?$('#addNoteBtn'):state.view==='calendar'?$('#addEventBtn'):$('#quickAddBtn'));setTimeout(()=>{try{el?.focus({preventScroll:true})}catch{}},0)}
+function closeEditorDialog(){attachmentDownload?.controller.abort();attachmentDownload=null;document.activeElement?.blur();$('#editorDialog').close();const o=editorOpener;editorOpener=null;const el=o&&o!==document.body&&o.isConnected&&o.getClientRects().length?o:(state.view==='notes'?$('#addNoteBtn'):state.view==='calendar'?$('#addEventBtn'):$('#quickAddBtn'));setTimeout(()=>{try{el?.focus({preventScroll:true})}catch{}},0)}
 async function closeEditor(){if(state.saving){toast('正在儲存；可先取消附件上傳');return;}clearTimeout(draftTimer);await persistDraft();if(state.editing?.existing)await setMeta('draft:'+state.editing.kind,null);state.editing=null;closeEditorDialog()}
 async function saveEditor(){
   if(!canEdit()||!state.editing)return;const ed=state.editing;let item=readEditor(),textSaved=false;const files=[...$('#fFiles').files];state.saving=true;renderSettings();$('#editorCloseBtn').disabled=true;$('#editorCancelBtn').disabled=true;
@@ -193,7 +230,7 @@ async function saveEditor(){
       }
     }
     await setMeta('draft:'+ed.kind,null);state.editing=null;closeEditorDialog();toast(connected()?'已儲存，準備同步':'已儲存在此裝置');
-  }catch(e){toast(textSaved?`文字已儲存。${friendly(e)}`:friendly(e));if(textSaved){$('#fFiles').value='';$('#editorAttachments').innerHTML=(item.attachment_meta||[]).map(a=>`<div class="attachment">${icon('clip')}<a href="${safeAttachmentUrl(a)}" target="_blank" rel="noopener noreferrer">${esc(a.name)}</a></div>`).join('')}}
+  }catch(e){toast(textSaved?`文字已儲存。${friendly(e)}`:friendly(e));if(textSaved){$('#fFiles').value='';$('#editorAttachments').innerHTML=attachmentRows(item.attachment_meta||[])}}
   finally{state.saving=false;uploadController=null;$('#uploadPanel').classList.add('hidden');$('#editorCloseBtn').disabled=false;$('#editorCancelBtn').disabled=false;await loadLocal();renderAll();await updateQueueStatus();if(connected())task(()=>syncAll(false));activateReadyUpdate()}
 }
 async function deleteEditor(){if(!canEdit()||!state.editing?.existing)return;const ed=state.editing;if(!confirm(`刪除「${ed.item.title}」？已上傳的 Drive 附件會保留。`))return;await deleteRemote(ed.kind,ed.item);await setMeta('draft:'+ed.kind,null);ed.dirty=false;await closeEditor();await loadLocal();renderAll();updateQueueStatus();toast('刪除已儲存，連線後同步');if(connected())task(()=>syncAll(false))}

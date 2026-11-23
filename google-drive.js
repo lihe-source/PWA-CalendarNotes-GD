@@ -1,10 +1,34 @@
 import {ensureToken} from './api.js';
 import {refreshAccess} from './auth.js';
 const DRIVE='https://www.googleapis.com/drive/v3',UPLOAD='https://www.googleapis.com/upload/drive/v3';
-async function gfetch(url,options={},retry=true){
-  const token=await ensureToken();const r=await fetch(url,{...options,signal:options.signal||AbortSignal.timeout(25000),headers:{Authorization:`Bearer ${token}`,...options.headers}});
-  if(r.status===401&&retry){await refreshAccess(true);return gfetch(url,options,false)}
+async function gfetch(url,options={},retry=true,check=()=>{}){
+  check();const token=await ensureToken();check();
+  const r=await fetch(url,{...options,signal:options.signal||AbortSignal.timeout(25000),headers:{Authorization:`Bearer ${token}`,...options.headers}});
+  check();
+  if(r.status===401&&retry){await refreshAccess(true);return gfetch(url,options,false,check)}
   if(!r.ok){const e=new Error(`Google Drive ${r.status}：${(await r.text()).slice(0,160)}`);e.status=r.status;throw e;}return r;
+}
+const downloadFormats=new Map([
+  ['application/vnd.google-apps.document',['application/vnd.openxmlformats-officedocument.wordprocessingml.document','.docx']],
+  ['application/vnd.google-apps.spreadsheet',['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','.xlsx']],
+  ['application/vnd.google-apps.presentation',['application/vnd.openxmlformats-officedocument.presentationml.presentation','.pptx']],
+]);
+export async function downloadAttachment(id,{signal,check=()=>{}}={}){
+  if(typeof id!=='string'||!/^[A-Za-z0-9_-]{1,250}$/.test(id))throw new Error('附件缺少有效的 Drive 檔案識別碼');
+  const deadline=AbortSignal.timeout(300000);
+  const requestSignal=signal?AbortSignal.any([signal,deadline]):deadline;
+  const verify=()=>{requestSignal.throwIfAborted();check()};
+  const file=`${DRIVE}/files/${id}`;
+  const metadata=await (await gfetch(file+'?supportsAllDrives=true&fields=name,mimeType,trashed,capabilities(canDownload)',{signal:requestSignal,cache:'no-store'},true,verify)).json();
+  verify();
+  if(metadata.trashed)throw new Error('此附件已被移到 Google Drive 垃圾桶。');
+  if(metadata.capabilities?.canDownload===false)throw Object.assign(new Error('Google Drive 不允許下載此附件'),{status:403});
+  const format=downloadFormats.get(metadata.mimeType);
+  if(!format&&metadata.mimeType?.startsWith('application/vnd.google-apps.'))throw new Error('此 Google Drive 物件類型不支援直接下載。');
+  const media=format?file+'/export?'+new URLSearchParams({mimeType:format[0]}):file+'?alt=media&supportsAllDrives=true';
+  const blob=await (await gfetch(media,{signal:requestSignal,cache:'no-store'},true,verify)).blob();
+  verify();
+  return {blob,name:metadata.name||'',extension:format?.[1]||''};
 }
 export function extractFolderId(input){const s=String(input||'').trim(),m=s.match(/\/folders\/([A-Za-z0-9_-]+)/);return m?.[1]||(/^[A-Za-z0-9_-]{10,}$/.test(s)?s:'');}
 export async function verifyFolder(id){const r=await gfetch(`${DRIVE}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=id,name,mimeType,capabilities(canAddChildren,canEdit)`);const d=await r.json();if(d.mimeType!=='application/vnd.google-apps.folder')throw new Error('指定位置不是資料夾');return d;}

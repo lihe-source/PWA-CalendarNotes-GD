@@ -1,0 +1,29 @@
+V3_2 更新說明（以使用者提供的 V3_1 ZIP 為基礎）
+
+【使用方式】
+開啟行程或備註 → 點附件名稱。程式使用目前登入的 Google 帳號向 Drive 取得檔案，
+並直接交給瀏覽器儲存，不會開啟 Drive 預覽頁。PDF、照片、ZIP 等原檔不轉檔，保留中文檔名。
+若已有合法的 Google 原生文件附件，文件／試算表／簡報分別匯出為 DOCX／XLSX／PPTX。
+使用者若關閉編輯視窗，未完成的附件下載會取消。
+
+【權限與限制】
+不改變檔案共用設定，也不要求公開連結。Google 封鎖下載、缺少權限、檔案移除、
+離線、公司網路阻擋或逾時時，程式在原視窗顯示提示。
+iOS 或瀏覽器仍可能顯示系統的儲存／下載確認，實際儲存位置由裝置設定決定。
+下載會先在瀏覽器取得檔案內容；很大的附件可能受裝置記憶體或五分鐘逾時限制。
+Google 原生檔另受 Drive API 匯出限制。
+
+【由 V3_1 部署】
+1. 解壓縮，在同名資料夾內找到以下 6 個前端檔案：
+   app.js、google-drive.js、style.css、config.js、service-worker.js、version.json。
+2. 一次上傳並覆蓋到原 GitHub 儲存庫 main 根目錄，等待 GitHub Pages 發布。
+3. 重開 PWA；或進入「設定 → 版本更新 → 檢查更新」，確認目前及最新版本為 V3_2。
+4. 開啟一筆原有行程或備註，點附件檔名，確認下載檔案且沒有跳到 Drive 預覽頁。
+
+不需安裝本機 Node.js，不需重新部署 Cloudflare Worker、執行 SQL 或重設 Google 授權。
+保留原版資料、設定、PWA 識別及選用 GitHub Actions。未代為部署。
+
+【本包檔案變更】
+前端：app.js、google-drive.js、style.css、config.js、service-worker.js、version.json。
+其他：package.json、package-lock.json、worker.js 僅由發布工具同步版本；README.md、
+DEPLOY.md、CHANGELOG.md、TEST_REPORT.md 更新說明。新增 UPDATE_V3_2.txt。其餘沿用原 V3_1。
