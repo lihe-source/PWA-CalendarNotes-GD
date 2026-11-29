@@ -18,8 +18,8 @@ export async function api(path,options={}){
   if(scope!==getScope())throw new Error('ACCOUNT_CHANGED');
   if(!res.ok){const e=new Error(data.error||`HTTP_${res.status}`);e.status=res.status;e.data=data;throw e;}return data;
 }
-export async function saveRemote(kind,item){const local=await stage(kind,item,'put');return local;}
-export async function deleteRemote(kind,item){const local={...item,deleted_at:new Date().toISOString(),updated_at:new Date().toISOString()};return stage(kind,local,'delete');}
+export async function saveRemote(kind,item,guard=null){return stage(kind,item,'put',guard);}
+export async function deleteRemote(kind,item,guard=null){const local={...item,deleted_at:new Date().toISOString(),updated_at:new Date().toISOString()};return stage(kind,local,'delete',guard);}
 export async function flushQueue(){
   if(flushPromise)return flushPromise;
   flushPromise=flush().finally(()=>{flushPromise=null});return flushPromise;

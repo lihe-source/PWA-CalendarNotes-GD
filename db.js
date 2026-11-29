@@ -36,18 +36,27 @@ export async function clear(name){return transaction(dataName(),[name],'readwrit
 export async function del(name,key){return transaction(dataName(),[name],'readwrite',tx=>tx.objectStore(name).delete(key));}
 export async function getMeta(key,fallback=null){const name=globalKeys.has(key)?`${prefix}:preferences`:dataName();return transaction(name,['meta'],'readonly',(tx,done)=>{tx.objectStore('meta').get(key).onsuccess=e=>done(e.target.result?.value??fallback)});}
 export async function setMeta(key,value){const name=globalKeys.has(key)?`${prefix}:preferences`:dataName();return transaction(name,['meta'],'readwrite',tx=>tx.objectStore('meta').put({key,value}));}
-export async function stage(kind,item,action='put') {
+export async function stage(kind,item,action='put',guard=null) {
   const scope=activeScope, qid=`${kind}:${item.id}`,generation=crypto.randomUUID();
-  return transaction(dataName(),[kind,'queue'],'readwrite',(tx,done)=>{
-    const queue=tx.objectStore('queue');
-    queue.get(qid).onsuccess=e=>{
+  if(guard&&guard.scope!==scope)throw new Error('ACCOUNT_CHANGED');
+  const result=await transaction(dataName(),[kind,'queue'],'readwrite',(tx,done)=>{
+    const queue=tx.objectStore('queue'),records=tx.objectStore(kind);
+    const write=()=>{queue.get(qid).onsuccess=e=>{
       const prior=e.target.result;
       const value={...item,revision:Number(prior?.item.revision??item.revision??0)};
-      tx.objectStore(kind).put(value);
+      records.put(value);
       queue.put({qid,kind,item:value,action,generation,scope,queued_at:prior?.queued_at||new Date().toISOString()});
       done(value);
+    };};
+    if(!guard){write();return;}
+    records.get(item.id).onsuccess=e=>{
+      const current=e.target.result;
+      const signature=current&&!current.deleted_at?JSON.stringify([Number(current.revision||0),current.updated_at||'',current.deleted_at||'']):null;
+      if(signature===guard.base&&scope===activeScope)write();
     };
   });
+  if(!result)throw new Error('EDITOR_CONFLICT');
+  return result;
 }
 export async function acknowledge(op,server) {
   if(op.scope!==activeScope)throw new Error('ACCOUNT_CHANGED');

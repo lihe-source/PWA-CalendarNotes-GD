@@ -6,6 +6,7 @@ let authState={phase:'signed-out',persistent:false,configAvailable:false,serverR
 const base=()=>cfg.API_BASE_URL.replace(/\/$/,'');
 const setState=patch=>(authState={...authState,...patch});
 export const getAuthState=()=>({...authState});
+export const isAuthenticated=()=>!!getSessionToken()||!!(getAccessToken()&&expiry>Date.now());
 async function request(path,options={}){
   const r=await fetch(base()+path,{...options,signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json',...options.headers}});
   const data=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(data.error||`HTTP_${r.status}`);e.status=r.status;throw e;}return data;
@@ -33,15 +34,17 @@ export async function resumeAuthentication(){
     catch(e){if(e.status===401){setState({phase:'silent-pending',persistent:false,reason:e.message});if(restoredProfile)return silentLogin(restoredProfile)}else setState({phase:'temporarily-unavailable',reason:e.message});throw e}
   }
   if(getAccessToken()&&expiry>Date.now()){setState({phase:'legacy',persistent:false,lastRestoredAt:Date.now(),reason:'SESSION_UPGRADE_REQUIRED'});return restoredProfile}
+  setAccessToken('');
   if(restoredProfile)return silentLogin(restoredProfile);setState({phase:'action-required',persistent:false,reason:'GOOGLE_LOGIN_REQUIRED'});throw Object.assign(new Error('GOOGLE_LOGIN_REQUIRED'),{status:401});
 }
 export async function refreshAccess(force=false){
   if(!force&&getAccessToken()&&expiry>Date.now()+30000)return getAccessToken();
   if(!navigator.onLine)return getAccessToken();if(refreshPromise)return refreshPromise;
   if(!getSessionToken()){if(expiry<=Date.now()){setAccessToken('');if(restoredProfile){await silentLogin(restoredProfile);return getAccessToken()}throw Object.assign(new Error('GOOGLE_LOGIN_REQUIRED'),{status:401})}return getAccessToken()}
+  const session=getSessionToken();
   refreshPromise=(async()=>{
-    try{const r=await request('/api/auth/token',{method:'POST',headers:{Authorization:`Bearer ${getSessionToken()}`},body:'{}'});await rememberAccess(r);setState({phase:'connected',persistent:!!r.persistent,lastRestoredAt:Date.now(),sessionExpiresAt:Number(r.sessionExpiresAt||authState.sessionExpiresAt),reason:r.persistent?'':'SESSION_UPGRADE_REQUIRED'});return r.accessToken}
-    catch(e){if(e.status===401){setSessionToken('');setAccessToken('');await setMeta('serverSession',null);await setMeta('googleSession',null)}throw e}
+    try{const r=await request('/api/auth/token',{method:'POST',headers:{Authorization:`Bearer ${session}`},body:'{}'});if(session!==getSessionToken())throw new Error('ACCOUNT_CHANGED');await rememberAccess(r);setState({phase:'connected',persistent:!!r.persistent,lastRestoredAt:Date.now(),sessionExpiresAt:Number(r.sessionExpiresAt||authState.sessionExpiresAt),reason:r.persistent?'':'SESSION_UPGRADE_REQUIRED'});return r.accessToken}
+    catch(e){if(e.status===401&&session===getSessionToken()){setSessionToken('');setAccessToken('');await setMeta('serverSession',null);await setMeta('googleSession',null)}throw e}
   })().finally(()=>{refreshPromise=null});return refreshPromise;
 }
 async function rememberAccess(r){
@@ -50,7 +53,9 @@ async function rememberAccess(r){
   if(getSessionToken())await setMeta('serverSession',{token:getSessionToken(),profile:restoredProfile,expiresAt:Number(r.sessionExpiresAt||authState.sessionExpiresAt||0)});
 }
 export async function silentLogin(profile=restoredProfile){
-  if(getSessionToken()||getAccessToken())return resumeAuthentication();
+  if(getSessionToken())return refreshAccess(true).then(()=>restoredProfile);
+  if(getAccessToken()&&expiry>Date.now())return restoredProfile;
+  setAccessToken('');
   if(!navigator.onLine)throw Object.assign(new Error('OFFLINE'),{temporary:true});
   if(!profile)throw Object.assign(new Error('GOOGLE_LOGIN_REQUIRED'),{status:401});
   if(silentPromise)return silentPromise;
@@ -64,7 +69,7 @@ export async function silentLogin(profile=restoredProfile){
       const timer=setTimeout(()=>fail('GOOGLE_SILENT_LOGIN_TIMEOUT'),12000);
       try{
         const client=google.accounts.oauth2.initTokenClient({client_id:cfg.GOOGLE_CLIENT_ID,scope:cfg.GOOGLE_SCOPES,prompt:'none',login_hint:profile.email||profile.sub,
-          callback:async response=>{try{if(response.error){fail(response.error);return}const r=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:`Bearer ${response.access_token}`},signal:AbortSignal.timeout(15000)});if(!r.ok){fail('GOOGLE_LOGIN_REQUIRED');return}const current=await r.json();if(profile.sub&&current.sub!==profile.sub){fail('ACCOUNT_CHANGED');return}setSessionToken('');await setMeta('serverSession',null);await rememberAccess({accessToken:response.access_token,expiresIn:response.expires_in,profile:current});setState({phase:'legacy-auto',persistent:false,lastRestoredAt:Date.now(),reason:'SILENT_GOOGLE_SESSION'});finish(resolve,current)}catch(e){finish(reject,e)}},
+          callback:async response=>{try{if(settled)return;if(response.error){fail(response.error);return}const r=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:`Bearer ${response.access_token}`},signal:AbortSignal.timeout(15000)});if(!r.ok){fail('GOOGLE_LOGIN_REQUIRED');return}const current=await r.json();if(settled)return;if(profile.sub&&current.sub!==profile.sub||restoredProfile!==profile||getSessionToken()){fail('ACCOUNT_CHANGED');return}setSessionToken('');await setMeta('serverSession',null);await rememberAccess({accessToken:response.access_token,expiresIn:response.expires_in,profile:current});setState({phase:'legacy-auto',persistent:false,lastRestoredAt:Date.now(),reason:'SILENT_GOOGLE_SESSION'});finish(resolve,current)}catch(e){finish(reject,e)}},
           error_callback:e=>fail(e.type==='popup_failed_to_open'?'GOOGLE_SILENT_LOGIN_BLOCKED':'GOOGLE_LOGIN_REQUIRED')});
         client.requestAccessToken({prompt:'none',login_hint:profile.email||profile.sub});
       }catch(e){finish(reject,e)}

@@ -1,0 +1,25 @@
+V3_3 更新說明（以 V3_2 為基礎）
+
+【日常使用】
+1. 行事曆預設選當天。「14 天清單」從選取日開始，含當天共 14 天；
+   用「今天」回到當天。搜尋可跨日期，用空格輸入多個關鍵字，涵蓋標題、地點、說明及分類。
+   搜尋顯示行程記錄的原始日期（重複行程不展開），最多顯示前 100 筆並標示總數。
+2. 備註可選分類，依最近更新、最早更新或標題排序；排序記在同一瀏覽器。
+   點圖釘即可置頂或取消，置頂與其他備註分開顯示。
+3. 關閉編輯視窗會保留該筆草稿；新建草稿與每筆已存在的記錄分開。
+   草稿僅留本機，未上傳的檔案需重新選取；原記錄或時區改變時，不直接覆蓋原資料。
+4. Google Drive 附件仍是點檔名直接下載，不進預覽頁，下載權限沿用原設定。
+
+【升級（目前是 V3_2）】
+1. 先完成正在編輯及同步的內容。解壓 ZIP，將以下 10 個檔案一次覆蓋到原 repo 的 main 根目錄：
+   index.html、style.css、app.js、planner-ui.js、auth.js、api.js、db.js、
+   config.js 及 service-worker.js，另將 version.json 一起上傳。
+2. 等待 GitHub Pages 發布，重開 App 或從「設定 → 版本更新」按「檢查更新」。
+   確認目前、最新版本均為 V3_3。不必清除站台資料。
+3. 若同時開著舊版多個分頁，先儲存並關閉其他分頁再更新。
+
+本版不需安裝 Node.js、不需重新部署 Cloudflare Worker 或執行 SQL；未代為部署。
+保留同一個網址、PWA 識別、資料庫識別與 Google OAuth 設定。
+package.json、package-lock.json、worker.js 僅同步版號，release.mjs 加入新模組雜湊。
+README.md、DEPLOY.md、CHANGELOG.md、TEST_REPORT.md 更新文件。planner.test.mjs 是本機模擬測試，不需上傳。
+參考：Google 日曆的清單與搜尋，以及 Apple 備忘錄的置頂與排序；不需連接這些 App。
