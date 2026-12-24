@@ -1,5 +1,11 @@
 # 部署／升級步驟
 
+**從 V3_3 升級到 V3_4：** 先完成同步並備份。依 `UPDATE_V3_4.txt` 把以下 7 個檔案一次提交到 GitHub Pages 原發布目錄：
+`index.html`、`style.css`、`app.js`、`planner-ui.js`、`config.js`、`service-worker.js`、`version.json`。
+不需更新 Worker、遷移 D1 或修改 Google OAuth。發布後在「設定 → 版本更新」確認目前和最新版本皆為 V3_4。
+
+## 過往版本說明
+
 **從 V3_2 升級到 V3_3：** 依 `UPDATE_V3_3.txt` 一次更新 10 個 GitHub Pages 前端檔案。不需重新部署 Worker、遷移 D1 或變更 OAuth。下方是較早版本的後端部署歷史說明，不適用於這次前端升級。
 
 ## V2.2.0 歷史部署說明

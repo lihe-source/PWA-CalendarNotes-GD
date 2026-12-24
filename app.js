@@ -5,11 +5,13 @@ import {extractFolderId,ensureAppFolders,getOrCreateItemFolder,uploadFile,upload
 import {enablePush,subscriptionState,disconnectPush,testPush} from './push.js';
 import {getTaiwanHoliday,TAIWAN_HOLIDAY_OFFICIAL_YEARS} from './holidays.js';
 import {zonedParts,dateKeyInZone,fromZoned,validTimezone} from './recurrence.js';
-import {agendaGroups,draftKey,editorBase,filterNotes,makeDayIndex,matchesSearch,normalizeSearch,shiftDay,tagsOf} from './planner-ui.js';
+import {agendaGroups,draftKey,editorBase,filterNotes,makeDayIndex,calendarRange,monthAt,stepPeriod,compileSearch,orderDay,normalizeSearch,shiftDay,tagsOf} from './planner-ui.js';
 const cfg=window.APP_CONFIG,$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-const state={events:[],notes:[],profile:null,workspace:null,members:[],view:'calendar',filter:'all',selected:'',year:0,month:0,timezone:cfg.DEFAULT_TIMEZONE,driveRoot:'',folders:null,categories:['工作','會議','生活'],editing:null,saving:false,restoring:false,backingUp:false,syncing:false,lastSync:null,authReady:false,authBusy:false};
+const state={events:[],notes:[],profile:null,workspace:null,members:[],view:'calendar',mode:'month',preferred:0,filter:'all',selected:'',year:0,month:0,timezone:cfg.DEFAULT_TIMEZONE,driveRoot:'',folders:null,categories:['工作','會議','生活'],editing:null,saving:false,restoring:false,backingUp:false,syncing:false,lastSync:null,authReady:false,authBusy:false};
 let connectionPromise=null,syncPromise=null,toastTimer,legacy=null,uploadController=null,pendingRestore=null,registration=null,updatePromise=null,waitingVersion='',draftTimer,lastMembersAt=0;
 let attachmentDownload=null,deferredConnection=false,reloadPending=false;
+const PAGE_SIZE=60;
+let eventLimit=PAGE_SIZE,noteLimit=PAGE_SIZE,suppressTap=false;
 const icon=name=>`<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const connected=isAuthenticated;
@@ -29,13 +31,41 @@ const dateKey=(y,m,d)=>`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2
 const bytes=n=>Number(n)>1048576?`${(n/1048576).toFixed(1)} MB`:`${Math.ceil(Number(n||0)/1024)} KB`;
 function friendly(e){const m=e?.message||String(e);return {EDITOR_CONFLICT:'這筆資料或時區已更新，未覆蓋原資料。請保留需要的內容，關閉並重新開啟最新版本。',GOOGLE_LOGIN_REQUIRED:'Google 授權需要更新，請在設定頁重新登入；本機資料已保留。',UNAUTHORIZED:'Google 授權已到期，請重新登入。',WORKSPACE_REQUIRED:'請先加入共享工作區。',READ_ONLY_MEMBER:'目前帳號為唯讀，無法修改資料。',ACCOUNT_CHANGED:'帳號已切換，已停止上一個帳號的同步。',RESTORE_CONFLICT:'其他成員剛更新資料，還原已中止。請重新預覽備份。',WORKSPACE_FOLDER_MISMATCH:'備份或資料夾屬於另一個共享工作區。',DRIVE_ACCESS_REVOKED:'共用資料夾權限已移除。',SERVER_ERROR:'伺服器未能完成操作。若剛升級，請先完成資料庫升級及 Worker 部署。',INVALID_TIMEZONE:'請輸入有效時區，例如 Asia/Taipei。',GOOGLE_OFFLINE_ACCESS_REQUIRED:'Google 尚未提供持續登入權限，請重新授權一次。',PERSISTENT_AUTH_NOT_CONFIGURED:'自動登入尚未完成伺服器設定。'}[m]||(e?.name==='TimeoutError'?'連線逾時；本機內容已保留，稍後可重試。':e?.name==='AbortError'?'操作已取消；已儲存的文字仍保留。':m);}
 function toast(message){if($('#editorDialog').open){const el=$('#editorStatus');el.hidden=false;el.textContent=message;return}const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),5000)}
-function status(message){$('#statusLine').textContent=message}
-async function loadLocal(){[state.events,state.notes]=await Promise.all([all('events'),all('notes')]);state.events=state.events.filter(x=>!x.deleted_at);state.notes=state.notes.filter(x=>!x.deleted_at);state.lastSync=await getMeta('lastSyncAt',null);state.categories=await getMeta('categories',['工作','會議','生活']);state.timezone=await getMeta('timezone',cfg.DEFAULT_TIMEZONE);$('#timezoneInput').value=state.timezone;}
+function status(message){
+  $('#statusLine').textContent=message;
+  document.body.dataset.connection=/失敗|離線|未完成|需要更新|待處理/.test(message)?'warn':connected()?'online':'local';
+}
+// Reuse unchanged arrays across sync cycles. A note-only edit must not invalidate
+// the calendar index, and a slow read from a previous workspace must not win.
+let loadedScope=null,loadSerial=0;
+async function loadLocal(){
+  const scope=getScope(),job=++loadSerial;
+  const [events,notes,lastSync,categories,timezone]=await Promise.all([
+    all('events'),all('notes'),getMeta('lastSyncAt',null),getMeta('categories',['工作','會議','生活']),getMeta('timezone',cfg.DEFAULT_TIMEZONE)
+  ]);
+  if(scope!==getScope()||job!==loadSerial)return;
+  for(const [kind,rows] of [['events',events],['notes',notes]]){
+    const visible=rows.filter(x=>!x.deleted_at),previous=state[kind];
+    if(scope!==loadedScope||previous.length!==visible.length||
+      visible.some((x,i)=>x.id!==previous[i].id||x.updated_at!==previous[i].updated_at||JSON.stringify(x)!==JSON.stringify(previous[i]))){
+      state[kind]=visible;
+    }
+  }
+  if(scope!==loadedScope){
+    loadedScope=scope;state.filter='all';noteLimit=eventLimit=PAGE_SIZE;
+    $('#eventSearch').value='';$('#noteSearch').value='';$('#noteCategory').value='';
+  }
+  state.lastSync=lastSync;state.categories=categories;state.timezone=timezone;
+  if(document.activeElement!==$('#timezoneInput'))$('#timezoneInput').value=state.timezone;
+}
 function renderAll(){if(state.view==='calendar'){renderCalendar();renderDay()}else if(state.view==='notes')renderNotes();renderSettings();}
-let renderSig='';
+let lastRender=null;
 const setHtml=(el,html)=>{if(el._html===html)return;el._html=html;el.innerHTML=html};
-function dataSig(){return JSON.stringify([state.events.map(e=>[e.id,e.revision,e.updated_at,e.completed]),state.notes.map(n=>[n.id,n.revision,n.updated_at,n.completed,n.pinned]),state.categories,state.timezone,state.workspace?.role,state.members.length])}
-function renderIfChanged(){const sig=dataSig();if(sig!==renderSig){renderSig=sig;renderAll()}else renderSettings()}
+function renderIfChanged(){
+  const ui=JSON.stringify([state.categories,state.timezone,state.workspace?.role]);
+  if(lastRender?.events===state.events&&lastRender.notes===state.notes&&lastRender.ui===ui){renderSettings();return}
+  lastRender={events:state.events,notes:state.notes,ui};renderAll();
+}
 async function boot(){
   await initializeStore();legacy=await readLegacy();state.profile=await restoreSession(legacy);
   if(!state.profile)await setScope();
@@ -56,25 +86,139 @@ async function boot(){
   setInterval(()=>{if(document.visibilityState==='visible'&&connected()&&navigator.onLine&&!state.restoring)task(()=>syncAll(false))},cfg.AUTO_SYNC_INTERVAL_MS);
   addEventListener('online',()=>{status('已連線，準備同步…');task(()=>prepareLogin().finally(()=>{state.authReady=true;renderSettings()}));if(state.profile)task(()=>resumeAutomaticLogin());task(()=>checkUpdate(true))});
   setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine)task(()=>checkUpdate(true))},30*60*1000);
+  setInterval(()=>{if(document.visibilityState==='visible')refreshToday()},60000);
   addEventListener('offline',()=>status('離線模式 · 修改保留在此裝置'));
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(state.selected&&activeDay!==today())selectToday();task(()=>checkUpdate(true));if(state.profile&&navigator.onLine)task(()=>resumeAutomaticLogin())}});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='hidden'){
+      if(state.editing?.dirty&&!state.editing.closing){clearTimeout(draftTimer);task(persistDraft)}
+      return;
+    }
+    refreshToday();task(()=>checkUpdate(true));
+    if(state.profile&&navigator.onLine)task(()=>resumeAutomaticLogin());
+  });
   addEventListener('beforeunload',e=>{if(state.saving||state.restoring){e.preventDefault();e.returnValue=''}});
   openDeepLink(location.href);
 }
+function bindSearch(field,clear,render){
+  const input=$(field),button=$(clear);
+  let timer;
+  function refresh(delay=0){
+    clearTimeout(timer);button.hidden=!input.value;
+    if(delay)timer=setTimeout(render,delay);else render();
+  }
+  input.addEventListener('input',e=>{clearTimeout(timer);if(!e.isComposing)refresh(input.value?120:0)});
+  input.addEventListener('focus',setupViewport);input.addEventListener('blur',()=>requestAnimationFrame(setupViewport));
+  input.addEventListener('compositionend',()=>refresh(120));
+  input.addEventListener('keydown',e=>{
+    if(e.isComposing)return;
+    if(e.key==='Escape'||e.key==='Enter'){
+      e.preventDefault();if(e.key==='Escape')input.value='';
+      refresh();input.blur();
+    }
+  });
+  button.onclick=()=>{input.value='';refresh()};
+}
+function settingsSection(name){
+  document.querySelectorAll('[data-settings]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.settings===name)));
+  document.querySelectorAll('[data-section]').forEach(el=>el.hidden=el.dataset.section!==name);
+  $('#settingsList').scrollTop=0;updateTopButton();
+}
+function resetNotes(){
+  $('#noteSearch').value='';$('#noteCategory').value='';state.filter='all';refreshNotes();
+}
+function refreshNotes(){noteLimit=PAGE_SIZE;$('#notesList').scrollTop=0;renderNotes()}
+function showResults(){eventLimit=PAGE_SIZE;$('#dayEvents').scrollTop=0;renderDay()}
+function bindNavigation(){
+  document.querySelectorAll('.nav-btn[data-view]').forEach(b=>b.onclick=()=>showView(b.dataset.view));
+  document.querySelectorAll('[data-settings]').forEach(b=>b.onclick=()=>settingsSection(b.dataset.settings));
+  const account=()=>{showView('settings');settingsSection('account')};
+  $('#statusBtn').onclick=account;
+  $('#syncBtn').onclick=()=>{if(!connected()){account();return}task(()=>syncAll(true))};
+  $('#prevMonthBtn').onclick=()=>changeMonth(-1);$('#nextMonthBtn').onclick=()=>changeMonth(1);
+  $('#todayBtn').onclick=selectToday;
+  document.querySelectorAll('button[data-mode]').forEach(b=>b.onclick=()=>{
+    state.mode=b.dataset.mode;selectDate(state.selected,true);
+  });
+  const jump=$('#jumpDialog'),year=$('#jumpYear');
+  function drawMonths(){
+    const value=Number(year.value);
+    $('#prevYear').disabled=value<=1000;$('#nextYear').disabled=value>=9998;
+    setHtml($('#jumpMonths'),Array.from({length:12},(_,i)=>
+      '<button data-month="'+(i+1)+'" aria-pressed="'+(value===state.year&&i+1===state.month)+'">'+(i+1)+' 月</button>'
+    ).join(''));
+  }
+  $('#jumpBtn').onclick=()=>{year.value=state.year;drawMonths();jump.showModal()};
+  $('#jumpClose').onclick=()=>jump.close();
+  jump.addEventListener('close',activateReadyUpdate);
+  year.oninput=drawMonths;
+  for(const [selector,delta] of [['#prevYear',-1],['#nextYear',1]]){
+    $(selector).onclick=()=>{year.value=Math.min(9998,Math.max(1000,(Number(year.value)||state.year)+delta));drawMonths()};
+  }
+  $('#jumpMonths').onclick=e=>{
+    const m=e.target.closest('button')?.dataset.month;
+    if(!m||!year.reportValidity())return;
+    const key=monthAt(Number(year.value),Number(m),state.preferred||Number(state.selected.slice(8)));
+    jump.close();selectDate(key,true);
+  };
+  bindSearch('#eventSearch','#clearEvents',showResults);
+  bindSearch('#noteSearch','#clearNotes',refreshNotes);
+  if(window.ResizeObserver)new ResizeObserver(scheduleFit).observe($('#monthGrid'));
+  document.fonts?.ready.then(scheduleFit);
+  $('#dayEvents').onclick=e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.hasAttribute('data-empty-add'))task(()=>openEditor('events'));
+    else if(b.dataset.goto){state.mode='month';selectDate(b.dataset.goto)}
+    else if(b.hasAttribute('data-more-events')){eventLimit+=PAGE_SIZE;renderDay()}
+    else if(b.dataset.openEvent){
+      const item=state.events.find(x=>x.id===b.dataset.openEvent);if(item)task(()=>openEditor('events',item));
+    }
+  };
+  const sort=$('#noteSort');
+  try{
+    sort.value=localStorage.getItem('calendarNotesNoteSort')||'recent';
+    if(!sort.value)sort.value='recent';
+    state.compactNotes=localStorage.getItem('calendarNotesLayout')==='list';
+  }catch{}
+  sort.onchange=()=>{try{localStorage.setItem('calendarNotesNoteSort',sort.value)}catch{}refreshNotes()};
+  $('#noteCategory').onchange=refreshNotes;
+  $('#resetNotes').onclick=resetNotes;
+  $('#noteLayout').onclick=()=>{
+    state.compactNotes=!state.compactNotes;
+    try{localStorage.setItem('calendarNotesLayout',state.compactNotes?'list':'cards')}catch{}
+    $('#notesList').scrollTop=0;renderNotes();
+  };
+  document.querySelectorAll('.filter').forEach(b=>b.onclick=()=>{state.filter=b.dataset.filter;refreshNotes()});
+  document.addEventListener('keydown',handleKeys);
+}
+function handleKeys(e){
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.altKey)return;
+  if($('#editorDialog').open){
+    if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.repeat&&canEdit()){
+      e.preventDefault();$('#editorForm').requestSubmit();
+    }
+    return;
+  }
+  if(e.ctrlKey||e.metaKey||e.shiftKey||$('dialog[open]')||e.target.closest('input,textarea,select,[contenteditable]')||state.view==='settings')return;
+  const calendar=state.view==='calendar',key=e.key.toLowerCase();
+  if(key==='/'){e.preventDefault();$(calendar?'#eventSearch':'#noteSearch').focus();return}
+  if(key==='n'&&canEdit()&&!e.repeat){e.preventDefault();task(()=>openEditor(calendar?'events':'notes'));return}
+  if(!calendar)return;
+  if(key==='t'){e.preventDefault();selectToday();return}
+  const arrow={arrowleft:-1,arrowright:1,arrowup:-7,arrowdown:7}[key];
+  const paging=key==='pageup'||key==='pagedown';
+  if((!paging&&!arrow)||e.target.closest('#dayEvents')||$('#eventSearch').value)return;
+  e.preventDefault();
+  if(paging)changeMonth(key==='pageup'?-1:1);
+  else selectDate(shiftDay(state.selected,arrow));
+  $('#monthGrid .selected')?.focus({preventScroll:true});
+}
+function scrollArea(){return $(state.view==='notes'?'#notesList':state.view==='calendar'?'#dayEvents':'#settingsList')}
+function updateTopButton(){$('#toTopBtn').classList.toggle('hidden',scrollArea().scrollTop<300)}
 function bindUi(){
-  $$('.nav-btn[data-view]').forEach(b=>b.onclick=()=>showView(b.dataset.view));
-  $('#statusBtn').onclick=()=>showView('settings');$('#syncBtn').onclick=()=>task(()=>syncAll(true));
-  $('#prevMonthBtn').onclick=()=>changeMonth(-1);$('#nextMonthBtn').onclick=()=>changeMonth(1);$('#todayBtn').onclick=()=>{ $('#eventSearch').value=''; selectToday() };
-  const debounced=(input,fn,list)=>{let timer;input.addEventListener('input',e=>{clearTimeout(timer);if(e.isComposing)return;timer=setTimeout(()=>{list.scrollTop=0;fn()},140)});input.addEventListener('compositionend',()=>{clearTimeout(timer);timer=setTimeout(()=>{list.scrollTop=0;fn()},140)})};
-  debounced($('#eventSearch'),renderDay,$('#dayEvents'));debounced($('#noteSearch'),renderNotes,$('#notesList'));
-  if(window.ResizeObserver)new ResizeObserver(scheduleFit).observe($('#monthGrid'));document.fonts?.ready.then(scheduleFit);
-  $('#agendaMode').onclick=()=>{state.agenda=!state.agenda;$('#eventSearch').value='';$('#dayEvents').scrollTop=0;renderDay()};
-  $('#dayEvents').onclick=e=>{const button=e.target.closest('button');if(!button)return;if(button.hasAttribute('data-empty-add'))task(()=>openEditor('events'));else if(button.dataset.openEvent){const item=state.events.find(x=>x.id===button.dataset.openEvent);if(item)task(()=>openEditor('events',item))}};
-  const sort=$('#noteSort');try{sort.value=localStorage.getItem('calendarNotesNoteSort')||'recent';if(!sort.value)sort.value='recent'}catch{}
-  sort.onchange=()=>{try{localStorage.setItem('calendarNotesNoteSort',sort.value)}catch{}$('#notesList').scrollTop=0;renderNotes()};
-  $('#noteCategory').onchange=()=>{$('#notesList').scrollTop=0;renderNotes()};
-  $$('.filter').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.filter===state.filter));b.onclick=()=>{state.filter=b.dataset.filter;$$('.filter').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))});$('#notesList').scrollTop=0;renderNotes()}});
+  bindNavigation();
   $('#notesList').onclick=e=>{
+    if(e.target.closest('[data-reset-notes]')){resetNotes();return}
+    if(e.target.closest('[data-more-notes]')){noteLimit+=PAGE_SIZE;renderNotes();return}
     const button=e.target.closest('[data-note-action]');if(!button)return;
     const id=button.closest('[data-note-id]').dataset.noteId,action=button.dataset.noteAction,scope=getScope();
     const note=state.notes.find(x=>x.id===id);if(!note)return;
@@ -88,7 +232,7 @@ function bindUi(){
     }finally{noteJobs.delete(id);if(state.view==='notes')renderNotes()}});
   };
   $('#addEventBtn').onclick=()=>task(()=>openEditor('events'));$('#addNoteBtn').onclick=()=>task(()=>openEditor('notes'));
-  $('#quickAddBtn').onclick=()=>{if(canEdit())$('#quickDialog').showModal()};$('#quickClose').onclick=()=>$('#quickDialog').close();$('#quickDialog').addEventListener('close',activateReadyUpdate);
+  $('#quickAddBtn').onclick=()=>{if(canEdit()){$('#quickDate').textContent=dayLabel(state.selected);$('#quickDialog').showModal()}};$('#quickClose').onclick=()=>$('#quickDialog').close();$('#quickDialog').addEventListener('close',activateReadyUpdate);
   $('#quickEvent').onclick=()=>{$('#quickDialog').close();task(()=>openEditor('events'))};$('#quickNote').onclick=()=>{$('#quickDialog').close();task(()=>openEditor('notes'))};
   $('#editorForm').onsubmit=e=>{e.preventDefault();task(saveEditor)};$('#editorCloseBtn').onclick=()=>task(closeEditor);$('#editorCancelBtn').onclick=()=>task(closeEditor);
   $('#editorDialog').addEventListener('cancel',e=>{e.preventDefault();task(closeEditor)});$('#editorDialog').addEventListener('close',()=>{setupViewport();activateReadyUpdate();if(deferredConnection&&!state.editing&&state.profile){deferredConnection=false;task(()=>resumeAutomaticLogin())}});
@@ -99,106 +243,242 @@ function bindUi(){
   $('#guestImportBtn').onclick=()=>task(importGuest);$('#recoverBtn').onclick=()=>task(recoverRestore);
   $('#restoreCloseBtn').onclick=closeRestore;$('#restoreCancelBtn').onclick=closeRestore;$('#restoreConfirmBtn').onclick=()=>task(confirmRestore);$('#restoreDialog').addEventListener('cancel',e=>{e.preventDefault();closeRestore()});
   $('#enablePushBtn').onclick=()=>task(async()=>{if(!state.workspace)throw new Error('WORKSPACE_REQUIRED');await enablePush();await refreshPush();toast('此裝置已啟用通知')});$('#testPushBtn').onclick=()=>task(async()=>{const r=await testPush();toast(r.sent?'推播服務已接受本裝置的測試通知；請確認系統通知。':r.errors?.join('；')||'此裝置尚未訂閱通知');await refreshPush()});$('#refreshPushBtn').onclick=()=>task(refreshPush);
-  $$('.theme-option').forEach(b=>b.onclick=()=>applyTheme(b.dataset.themeChoice));$('#uiStyleSelect').onchange=e=>applyStyle(e.target.value);
+  document.querySelectorAll('.theme-option').forEach(b=>b.onclick=()=>applyTheme(b.dataset.themeChoice));$('#uiStyleSelect').onchange=e=>applyStyle(e.target.value);
   $('#addCategoryBtn').onclick=()=>task(addCategory);$('#newCategory').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();task(addCategory)}};
   $('#timezoneInput').onchange=()=>task(async()=>{const tz=$('#timezoneInput').value.trim();if(!validTimezone(tz))throw new Error('INVALID_TIMEZONE');state.timezone=tz;await setMeta('timezone',tz);await savePreferences();renderAll()});
   $('#checkUpdateBtn').onclick=()=>task(()=>checkUpdate(false));$('#forceUpdateBtn').onclick=()=>task(()=>checkUpdate(false,true));
-  const scrollArea=()=>state.view==='notes'?$('#notesList'):state.view==='calendar'?$('#dayEvents'):$('#main');for(const el of [$('#main'),$('#notesList'),$('#dayEvents')])el.onscroll=()=>$('#toTopBtn').classList.toggle('hidden',scrollArea().scrollTop<300);$('#toTopBtn').onclick=()=>scrollArea().scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
-  let touch=null;$('#monthGrid').addEventListener('touchstart',e=>{if(e.touches.length===1)touch={x:e.touches[0].clientX,y:e.touches[0].clientY}},{passive:true});$('#monthGrid').addEventListener('touchend',e=>{if(!touch)return;const dx=e.changedTouches[0].clientX-touch.x,dy=e.changedTouches[0].clientY-touch.y;touch=null;if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5)changeMonth(dx<0?1:-1)},{passive:true});
+  for(const el of [$('#settingsList'),$('#notesList'),$('#dayEvents')])el.onscroll=updateTopButton;
+  $('#toTopBtn').onclick=()=>scrollArea().scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  const grid=$('#monthGrid');let touch=null;
+  grid.addEventListener('touchstart',e=>{
+    touch=e.touches.length===1?e.touches[0]:null;
+    suppressTap=false;
+  },{passive:true});
+  grid.addEventListener('touchcancel',()=>touch=null,{passive:true});
+  grid.addEventListener('touchend',e=>{
+    if(!touch||e.touches.length)return;
+    const dx=e.changedTouches[0].clientX-touch.clientX,dy=e.changedTouches[0].clientY-touch.clientY;touch=null;
+    if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.6){
+      suppressTap=true;setTimeout(()=>suppressTap=false,280);changeMonth(dx<0?1:-1);
+    }
+  },{passive:true});
 }
-function applyTheme(theme){const value=theme==='light'?'light':'dark';document.documentElement.dataset.theme=value;localStorage.setItem('calendarNotesTheme',value);document.querySelector('meta[name="theme-color"]').content=value==='light'?'#f3f7f6':'#111a24';$$('.theme-option').forEach(b=>b.classList.toggle('active',b.dataset.themeChoice===value))}
+function applyTheme(theme){const value=theme==='light'?'light':'dark';document.documentElement.dataset.theme=value;localStorage.setItem('calendarNotesTheme',value);document.querySelector('meta[name="theme-color"]').content=value==='light'?'#f3f7f6':'#111a24';document.querySelectorAll('.theme-option').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeChoice===value)))}
 function applyStyle(style){if(![...$('#uiStyleSelect').options].some(o=>o.value===style))style='mint';document.documentElement.dataset.uiStyle=style;$('#uiStyleSelect').value=style;localStorage.setItem('calendarNotesUiStyleV2',style)}
-function showView(name){if(!['calendar','notes','settings'].includes(name))return;state.view=name;document.body.dataset.view=name;$$('.view').forEach(x=>x.classList.toggle('active',x.id===name+'View'));$$('.nav-btn[data-view]').forEach(x=>{x.classList.toggle('active',x.dataset.view===name);if(x.dataset.view===name)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});renderAll();$('#main').scrollTop=0;$('#toTopBtn').classList.add('hidden');if(name==='settings')task(refreshPush);if(name==='calendar')scheduleFit()}
-function changeMonth(delta){const d=new Date(Date.UTC(state.year,state.month-1+delta,1));state.year=d.getUTCFullYear();state.month=d.getUTCMonth()+1;const wanted=Number(state.selected.slice(8));selectDate(dateKey(state.year,state.month,Math.min(wanted,new Date(Date.UTC(state.year,state.month,0)).getUTCDate())))}
-function selectDate(key){state.selected=key;$('#dayEvents').scrollTop=0;renderCalendar();renderDay()}
+function showView(name){
+  if(!['calendar','notes','settings'].includes(name))return;
+  state.view=name;document.body.dataset.view=name;
+  document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===name+'View'));
+  document.querySelectorAll('.nav-btn[data-view]').forEach(x=>{
+    const active=x.dataset.view===name;x.classList.toggle('active',active);
+    if(active)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');
+  });
+  renderAll();updateTopButton();
+  if(name==='settings')task(refreshPush);
+  if(name==='calendar')scheduleFit();
+}
 let activeDay='';
-function selectToday(){activeDay=today();const [y,m]=activeDay.split('-').map(Number);state.year=y;state.month=m;selectDate(activeDay);}
+function selectDate(key,keepPreferred=false){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(key)||key<'1000-01-01'||key>'9998-12-31')return;
+  const [year,month,day]=key.split('-').map(Number);
+  state.year=year;state.month=month;state.selected=key;
+  if(!keepPreferred||!state.preferred)state.preferred=day;
+  $('#eventSearch').value='';$('#dayEvents').scrollTop=0;
+  renderCalendar();renderDay();
+}
+function changeMonth(delta){
+  const preferred=state.preferred||Number(state.selected.slice(8));
+  state.preferred=preferred;
+  selectDate(stepPeriod(state.selected,state.mode,delta,preferred),state.mode==='month');
+}
+function selectToday(){activeDay=today();selectDate(activeDay)}
+function refreshToday(){
+  const now=today();if(activeDay===now||!state.selected)return;
+  const follow=state.selected===activeDay&&!state.editing&&!$('#eventSearch').value;
+  activeDay=now;
+  if(follow)selectToday();else if(state.view==='calendar'){renderCalendar();renderDay()}
+}
 function isoWeek(d){const t=new Date(d);const n=t.getUTCDay()||7;t.setUTCDate(t.getUTCDate()+4-n);return Math.ceil(((t-Date.UTC(t.getUTCFullYear(),0,1))/86400000+1)/7)}
 let indexedEvents,indexZone,dayIndex;
 function eventsOn(key){if(indexedEvents!==state.events||indexZone!==state.timezone){indexedEvents=state.events;indexZone=state.timezone;dayIndex=makeDayIndex(state.events,state.timezone)}return dayIndex(key)}
 let fitRaf=0;
-function scheduleFit(){cancelAnimationFrame(fitRaf);fitRaf=requestAnimationFrame(fitCells)}
-// Show only the holiday label / events that fit completely inside each day cell; the rest become a "+N" badge.
+function scheduleFit(){
+  if(!fitRaf)fitRaf=requestAnimationFrame(()=>{fitRaf=0;fitCells()});
+}
+// One measurement per grid, then writes only. Chip and gap sizes match style.css.
 function fitCells(){
-  const grid=$('#monthGrid');if(!grid||!grid.clientHeight)return;
+  const grid=$('#monthGrid'),height=grid.clientHeight,width=grid.clientWidth;
+  if(!width||!height)return;
+  const wideWeek=state.mode==='week'&&matchMedia('(min-width: 761px) and (min-height: 521px)').matches;
+  const rows=wideWeek?7:Number(grid.dataset.weeks);
+  const cellHeight=Math.floor((height-rows+1)/rows);
+  const compact=!wideWeek&&(width<490||cellHeight<56);
+  const slots=wideWeek?Math.max(1,Math.min(4,Math.floor((width-140)/150))):
+    compact?0:Math.max(0,Math.min(6,Math.floor((cellHeight-38)/22)));
+  const signature=[compact,slots,wideWeek].join(':');
+  if(grid._fit===signature)return;
+  grid._fit=signature;
+  grid.classList.toggle('compact',compact);
   for(const cell of grid.children){
-    const box=cell.querySelector('.day-content'),badge=cell.querySelector('.day-count');if(!box||!badge)continue;
-    const events=[...box.querySelectorAll('.event-dot')],chip=box.querySelector('.holiday-chip'),over=()=>box.scrollHeight>box.clientHeight+1;
-    events.forEach(e=>{e.hidden=false});if(chip)chip.hidden=false;cell.classList.remove('compact-holiday');
-    let shown=events.length;while(shown>0&&over())events[--shown].hidden=true;
-    if(chip&&over()){chip.hidden=true;cell.classList.add('compact-holiday')}
-    const more=Number(cell.dataset.total||0)-shown;badge.hidden=more<=0;if(more>0)badge.textContent='+'+more;
+    const chip=cell.querySelector('.holiday-chip'),badge=cell.querySelector('.day-count');
+    const shown=Math.max(0,slots-Number(!!chip));
+    if(chip)chip.hidden=!slots;
+    cell.classList.toggle('compact-holiday',!!chip&&!slots);
+    const events=cell.querySelectorAll('.event-dot');
+    events.forEach((node,i)=>node.hidden=i>=shown);
+    const more=Number(cell.dataset.total)-Math.min(shown,events.length);
+    badge.hidden=compact||more<=0;
+    if(!badge.hidden)badge.textContent='+'+more;
   }
+}
+function markSelection(cell,picked){
+  cell.classList.toggle('selected',picked);
+  cell.tabIndex=picked?0:-1;
+  cell.setAttribute('aria-pressed',String(picked));
 }
 function renderCalendar(){
   if(!state.year)return;
-  const now=today(),grid=$('#monthGrid'),signature=[state.year,state.month,state.timezone,now].join(':');
+  const now=today(),grid=$('#monthGrid'),main=$('.calendar-main');
+  const {start,weeks}=calendarRange(state.selected,state.mode);
+  const signature=[start,weeks,state.mode,state.timezone,now].join(':');
+  const unit={month:'個月',week:'週',agenda:' 14 天'}[state.mode];
+  if(grid._signature===signature&&grid._events===state.events&&grid._selected===state.selected)return;
+  main.dataset.mode=state.mode;
+  grid.dataset.weeks=String(weeks);
+  $('.calendar-grid-shell').dataset.weeks=String(weeks);
+  $('#monthLabel').textContent=state.year+' 年 '+state.month+' 月';
+  $('#jumpBtn').setAttribute('aria-label',$('#monthLabel').textContent+'，切換年月');
+  for(const [id,word] of [['#prevMonthBtn','上'],['#nextMonthBtn','下']]){
+    const b=$(id);b.title=(state.mode==='agenda'?(word==='上'?'前':'後'):word)+unit;
+    b.setAttribute('aria-label',b.title);
+  }
+  document.querySelectorAll('button[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===state.mode)));
+  const last=state.mode==='agenda'?shiftDay(state.selected,13):null;
   if(grid._signature===signature&&grid._events===state.events){
-    for(const cell of grid.children){const picked=cell.dataset.date===state.selected;if(cell.classList.contains('selected')!==picked){cell.classList.toggle('selected',picked);cell.setAttribute('aria-pressed',String(picked));}}
+    if(grid._selected!==state.selected){
+      for(const cell of grid.children){
+        const key=cell.dataset.date,picked=key===state.selected;
+        if(cell.classList.contains('selected')!==picked)markSelection(cell,picked);
+        if(last)cell.classList.toggle('in-range',key>state.selected&&key<=last);
+      }
+      grid._selected=state.selected;
+    }
     return;
   }
-  grid._signature=signature;grid._events=state.events;
-  const focus=grid.contains(document.activeElement)?document.activeElement.dataset.date:null;
-  $('#monthLabel').textContent=`${state.year} 年 ${state.month} 月`;
-  $('#holidayHint').textContent=TAIWAN_HOLIDAY_OFFICIAL_YEARS.includes(state.year)?'假日以綠色標示':'此年份僅顯示固定日期假日';
-  const first=new Date(Date.UTC(state.year,state.month-1,1)),start=new Date(first);start.setUTCDate(1-first.getUTCDay());
-  const fragment=document.createDocumentFragment(),weeks=document.createDocumentFragment();let focusTarget;
-  for(let i=0;i<42;i++){
-    const d=new Date(start);d.setUTCDate(start.getUTCDate()+i);
-    const key=d.toISOString().slice(0,10),items=eventsOn(key),holiday=getTaiwanHoliday(key),button=document.createElement('button');
+  grid._signature=signature;grid._events=state.events;grid._selected=state.selected;grid._fit='';
+  const restoreFocus=grid.contains(document.activeElement);
+  $('#holidayHint').textContent=TAIWAN_HOLIDAY_OFFICIAL_YEARS.includes(state.year)?'國定假日':'此年份僅標示固定日期假日';
+  const fragment=document.createDocumentFragment(),weekLabels=document.createDocumentFragment();
+  let focusTarget=null;
+  for(let i=0;i<weeks*7;i++){
+    const key=shiftDay(start,i),d=new Date(key+'T12:00:00Z'),dow=d.getUTCDay();
+    const items=eventsOn(key),holiday=getTaiwanHoliday(key),button=document.createElement('button');
+    const picked=key===state.selected;
     button.type='button';button.dataset.date=key;
-    button.className=['day-cell',d.getUTCMonth()+1!==state.month?'muted':'',[0,6].includes(d.getUTCDay())?'weekend':'',key===now?'today':'',key===state.selected?'selected':'',holiday?'holiday':''].filter(Boolean).join(' ');
-    button.setAttribute('aria-label',`${key}${holiday?' '+holiday.name:''}，${items.length} 個行程`);button.setAttribute('aria-pressed',String(key===state.selected));
-    if(key===now)button.setAttribute('aria-current','date');if(key===focus)focusTarget=button;
-    button.innerHTML=`<span class="day-num">${d.getUTCDate()}</span><span class="day-content">${holiday?`<span class="holiday-chip" title="${esc(holiday.name)}">${esc(holiday.name)}</span>`:''}${items.slice(0,6).map(e=>`<span class="event-dot">${e.all_day?'':formatTime(e.start_at)+' '}${esc(e.title)}</span>`).join('')}</span><span class="day-count" hidden></span><span class="mobile-dots">${items.slice(0,3).map(()=>'<i></i>').join('')}</span>`;
-    button.dataset.total=items.length;button.onclick=()=>selectDate(key);fragment.append(button);
-    if(i%7===0){const marker=new Date(d);marker.setUTCDate(marker.getUTCDate()+4);const week=document.createElement('span');week.className='week-number';week.textContent=isoWeek(marker);weeks.append(week)}
+    button.className=['day-cell',state.mode!=='week'&&d.getUTCMonth()+1!==state.month?'muted':'',
+      [0,6].includes(dow)?'weekend':'',key===now?'today':'',holiday?'holiday':'',
+      last&&key>state.selected&&key<=last?'in-range':''].filter(Boolean).join(' ');
+    markSelection(button,picked);
+    button.setAttribute('aria-label',dayLabel(key,true)+(holiday?' '+holiday.name:'')+'，'+items.length+' 個行程');
+    if(key===now)button.setAttribute('aria-current','date');
+    if(picked)focusTarget=button;
+    const preview=items.length>1?orderDay(items,key,state.timezone):items;
+    const chips=preview.slice(0,6).map(e=>'<span class="event-dot'+(e.completed?' done':'')+'">'+(e.all_day?'':formatTime(e.start_at)+' ')+esc(e.title)+'</span>').join('');
+    button.innerHTML='<span class="day-num">'+d.getUTCDate()+'</span>'+
+      '<span class="week-name">週'+'日一二三四五六'[dow]+'</span>'+
+      '<span class="day-content">'+(holiday?'<span class="holiday-chip" title="'+esc(holiday.name)+'">'+esc(holiday.name)+'</span>':'')+chips+'</span>'+
+      '<span class="day-count" hidden></span><span class="mobile-dots">'+
+      preview.slice(0,3).map(e=>e.completed?'<i class="done"></i>':'<i></i>').join('')+'</span>';
+    button.dataset.total=items.length;
+    button.onclick=()=>{if(!suppressTap)selectDate(key)};
+    fragment.append(button);
+    if(!dow){
+      const marker=new Date(d);marker.setUTCDate(marker.getUTCDate()+4);
+      const week=document.createElement('span');week.className='week-number';week.textContent=isoWeek(marker);weekLabels.append(week);
+    }
   }
-  grid.replaceChildren(fragment);$('#weekNumbers').replaceChildren(weeks);focusTarget?.focus({preventScroll:true});scheduleFit();
+  grid.replaceChildren(fragment);$('#weekNumbers').replaceChildren(weekLabels);
+  if(restoreFocus)focusTarget?.focus({preventScroll:true});
+  scheduleFit();
 }
 function dayLabel(key,year=false){
   const [y,m,d]=key.split('-').map(Number);
   return (year?y+'/':'')+m+'/'+d+' 星期'+'日一二三四五六'[new Date(key+'T12:00:00Z').getUTCDay()];
 }
-function eventRow(e,context=''){
-  return `<button type="button" class="list-item${e.completed?' event-done':''}" data-open-event="${esc(e.id)}"><span class="event-time">${e.all_day?'全天':formatTime(e.start_at)}</span><span class="grow"><strong class="item-title">${e.completed?'✓ ':''}${esc(e.title)}</strong><span class="meta item-meta">${esc([context,e.location||e.category,e.repeat_rule?'重複行程':''].filter(Boolean).join(' · '))}</span>${e.description?`<span class="snippet">${esc(e.description.slice(0,100))}</span>`:''}<span class="item-icons">${e.reminder_minutes?.length?icon('bell'):''}${e.attachment_meta?.length?icon('clip')+`<span class="meta">${e.attachment_meta.length}</span>`:''}</span></span></button>`;
+function eventRow(e,day=''){
+  const carry=day&&!e.all_day&&!e.repeat_rule&&dateKeyInZone(e.start_at,state.timezone)<day;
+  const hasEnd=!e.all_day&&Date.parse(e.end_at)>Date.parse(e.start_at);
+  const nextDay=hasEnd&&dateKeyInZone(e.end_at,state.timezone)>dateKeyInZone(e.start_at,state.timezone);
+  const context=carry?'延續自 '+formatDateTime(e.start_at):nextDay?'跨日':'';
+  const time=e.all_day?'全天':carry?'跨日':formatTime(e.start_at);
+  const end=hasEnd&&!nextDay&&formatTime(e.end_at)!==time?'<small>'+formatTime(e.end_at)+'</small>':'';
+  return `<button type="button" class="list-item${e.completed?' event-done':''}" data-open-event="${esc(e.id)}"><span class="event-time">${time}${end}</span><span class="grow"><strong class="item-title">${e.completed?'✓ ':''}${esc(e.title)}</strong><span class="meta item-meta">${esc([context,e.location||e.category,e.repeat_rule?'重複行程':''].filter(Boolean).join(' · '))}</span>${e.description?`<span class="snippet">${esc(e.description.slice(0,100))}</span>`:''}<span class="item-icons">${e.reminder_minutes?.length?icon('bell'):''}${e.attachment_meta?.length?icon('clip')+`<span class="meta">${e.attachment_meta.length}</span>`:''}</span></span></button>`;
 }
 function renderDay(){
   if(!state.selected)return;
-  const q=normalizeSearch($('#eventSearch').value),agenda=!q&&state.agenda;
+  const q=normalizeSearch($('#eventSearch').value),agenda=!q&&state.mode==='agenda';
   const hol=q||agenda?null:getTaiwanHoliday(state.selected),box=$('#dayEvents');
-  $('#agendaMode').setAttribute('aria-pressed',String(state.agenda));$('#agendaMode').textContent=state.agenda?'單日清單':'14 天清單';
-  $('.calendar-main').classList.toggle('wide-results',Boolean(q||agenda));
+  $('#clearEvents').hidden=!$('#eventSearch').value;
+  const main=$('.calendar-main'),wasWide=main.classList.contains('wide-results');
+  main.classList.toggle('wide-results',Boolean(q||agenda));
+  if(wasWide&&!q&&!agenda)scheduleFit();
   $('#addEventBtn').disabled=!canEdit();
+  $('#addEventBtn').title=dayLabel(state.selected)+' 新增行程';
+  $('#addEventBtn').setAttribute('aria-label',$('#addEventBtn').title);
+  box.setAttribute('aria-label',q?'行程搜尋結果':agenda?'14 天行程清單':'當日行程列表');
   let title,summary,html;
   if(q){
-    const results=state.events.filter(e=>matchesSearch(q,e.title,e.description,e.location,e.category)).sort((a,b)=>Date.parse(a.start_at)-Date.parse(b.start_at));
-    title='搜尋行程';summary=`${results.length} 筆符合${results.length>100?' · 顯示前 100 筆':''}`;
-    html=results.slice(0,100).map(e=>eventRow(e,formatDateTime(e.start_at,true))).join('');
+    const match=compileSearch(q);
+    const results=state.events.filter(e=>match(e.title,e.description,e.location,e.category))
+      .sort((a,b)=>Date.parse(a.start_at)-Date.parse(b.start_at));
+    title='搜尋行程';summary=results.length+' 筆結果 · 全部日期';
+    html=results.slice(0,eventLimit).map(e=>{
+      const key=dateKeyInZone(e.start_at,state.timezone);
+      return '<div class="result-row"><button class="go-date" data-goto="'+esc(key)+'">'+dayLabel(key,true)+icon('arrow')+'</button>'+eventRow(e)+'</div>';
+    }).join('');
+    if(results.length>eventLimit)html+='<button data-more-events>顯示更多（還有 '+(results.length-eventLimit)+' 筆）</button>';
   }else if(agenda){
-    const groups=agendaGroups(state.selected,eventsOn),last=shiftDay(state.selected,13);
-    title='未來 14 天';summary=`${dayLabel(state.selected).split(' ')[0]} – ${dayLabel(last).split(' ')[0]} · ${groups.reduce((n,g)=>n+g.events.length,0)} 筆`;
-    html=groups.map(g=>`<section class="agenda-group"><h3>${dayLabel(g.day)}${g.day===today()?' · 今天':''}</h3>${g.events.map(e=>eventRow(e)).join('')}</section>`).join('');
+    const groups=agendaGroups(state.selected,eventsOn,14,state.timezone),last=shiftDay(state.selected,13);
+    const now=today();
+    title=dayLabel(state.selected).split(' ')[0]+' – '+dayLabel(last).split(' ')[0];
+    summary='14 天 · '+groups.reduce((n,g)=>n+g.events.length,0)+' 筆行程';
+    html=groups.map(g=>'<section class="agenda-group"><h3><button class="go-date" data-goto="'+g.day+'">'+
+      dayLabel(g.day)+(g.day===now?' · 今天':'')+icon('arrow')+'</button></h3>'+g.events.map(e=>eventRow(e,g.day)).join('')+'</section>').join('');
   }else{
-    const list=[...eventsOn(state.selected)].sort((a,b)=>Number(!!b.all_day)-Number(!!a.all_day)||Date.parse(a.start_at)-Date.parse(b.start_at));
-    title=dayLabel(state.selected);summary=`當日事項 ${list.length}${hol?' · '+hol.name:''}`;html=list.map(e=>eventRow(e)).join('');
+    const list=orderDay(eventsOn(state.selected),state.selected,state.timezone);
+    title=dayLabel(state.selected);
+    summary=(state.selected===today()?'今天 · ':'')+list.length+' 筆行程'+(hol?' · '+hol.name:'');
+    html=list.map(e=>eventRow(e,state.selected)).join('');
   }
   $('#selectedDateLabel').textContent=title;$('#daySummary').textContent=summary;
-  setHtml(box,html||`<div class="empty-state">${icon('calendar')}${q?'找不到符合的行程':agenda?'這段期間沒有行程':'這天沒有行程'}${!q&&canEdit()?'<button type="button" class="secondary" data-empty-add>新增行程</button>':''}</div>`);
+  setHtml(box,html||'<div class="empty-state">'+icon(q?'search':'calendar')+'<p>'+
+    (q?'找不到符合的行程':agenda?'這段期間沒有行程':'這天沒有行程')+'</p>'+
+    (!q&&canEdit()?'<button type="button" class="secondary" data-empty-add>新增行程</button>':'')+'</div>');
 }
 const noteJobs=new Set();
 function renderNotes(){
   const q=$('#noteSearch').value,select=$('#noteCategory'),category=select.value,sort=$('#noteSort').value;
+  document.querySelectorAll('.filter').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===state.filter)));
+  $('#clearNotes').hidden=!q;
+  const layout=$('#noteLayout');
+  const label=state.compactNotes?'切換為卡片':'切換為清單';
+  layout.title=label;layout.setAttribute('aria-label',label);
+  setHtml(layout,icon(state.compactNotes?'grid':'list'));
   const used=[...new Set([...state.categories,...state.notes.map(x=>x.category)].filter(Boolean))];
   setHtml(select,'<option value="">所有分類</option>'+used.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join(''));
   select.value=used.includes(category)?category:'';
   const items=filterNotes(state.notes,{query:q,filter:state.filter,category:select.value,sort});
-  $('#notesSummary').textContent=`顯示 ${items.length} / ${state.notes.length} 則 · ${items.filter(n=>n.pinned).length} 則置頂`;
-  const box=$('#notesList'), sections=[['置頂',items.filter(n=>n.pinned)],['其他備註',items.filter(n=>!n.pinned)]];
-  const html=sections.filter(([,group])=>group.length).map(([label,group])=>
+  $('#resetNotes').disabled=!(q||select.value||state.filter!=='all');
+  $('#notesSummary').textContent=items.length+' / '+state.notes.length+' 則 · '+items.filter(n=>n.pinned).length+' 置頂';
+  const box=$('#notesList'),shown=items.slice(0,noteLimit);
+  box.classList.toggle('rows',!!state.compactNotes);
+  const sections=[['置頂',shown.filter(n=>n.pinned)],['其他備註',shown.filter(n=>!n.pinned)]];
+  let html=sections.filter(([,group])=>group.length).map(([label,group])=>
     (label==='置頂'||sections[0][1].length?`<h3 class="notes-group">${label}</h3>`:'')+group.map(n=>
-    `<article class="note-card${n.completed?' completed':''}" data-note-id="${esc(n.id)}"><button type="button" class="note-open" data-note-action="open"><strong class="item-title">${esc(n.title)}</strong><span class="snippet">${esc(n.content?.slice(0,180)||'')}</span><span class="tags">${[n.category,...tagsOf(n)].filter(Boolean).slice(0,5).map(t=>`<span class="badge">${esc(t)}</span>`).join('')}</span></button><div class="note-footer"><span class="meta">${n.reminder_at?icon('bell')+' '+formatDateTime(n.reminder_at):formatDateTime(n.updated_at)}${n.attachment_meta?.length?' · 附件 '+n.attachment_meta.length:''}</span><button type="button" data-note-action="pin" class="note-done" aria-label="${n.pinned?'取消置頂':'置頂'}" aria-pressed="${!!n.pinned}">${icon('pin')}</button><button type="button" data-note-action="complete" class="note-done" aria-label="${n.completed?'標記未完成':'標記完成'}" aria-pressed="${!!n.completed}">${n.completed?icon('check'):'○'}</button></div></article>`).join('')).join('');
-  setHtml(box,html||`<div class="empty-state">${icon('note')}${state.notes.length?'沒有符合搜尋或篩選的備註':'尚無備註，可點「新增備註」開始記錄'}</div>`);
+    `<article class="note-card${n.completed?' completed':''}" data-note-id="${esc(n.id)}"><button type="button" class="note-open" data-note-action="open"><strong class="item-title">${esc(n.title)}</strong><span class="snippet">${esc(n.content?.slice(0,180)||'')}</span><span class="tags">${[n.category,...tagsOf(n)].filter(Boolean).slice(0,5).map(t=>`<span class="badge">${esc(t)}</span>`).join('')}</span></button><div class="note-footer"><span class="meta">${n.reminder_at?icon('bell')+' '+formatDateTime(n.reminder_at):formatDateTime(n.updated_at)}${n.attachment_meta?.length?' · 附件 '+n.attachment_meta.length:''}</span><button type="button" data-note-action="pin" class="note-done" aria-label="${n.pinned?'取消置頂':'置頂'}" aria-pressed="${!!n.pinned}">${icon('pin')}</button><button type="button" data-note-action="complete" class="note-done" aria-label="${n.completed?'標記未完成':'標記完成'}" aria-pressed="${!!n.completed}">${n.completed?icon('check'):icon('circle')}</button></div></article>`).join('')).join('');
+  if(items.length>noteLimit)html+='<button data-more-notes>顯示更多（還有 '+(items.length-noteLimit)+' 則）</button>';
+  setHtml(box,html||'<div class="empty-state">'+icon('note')+(state.notes.length?
+    '<p>沒有符合條件的備註</p><button data-reset-notes>清除篩選</button>':'<p>還沒有備註，點「新增備註」開始記錄。</p>')+'</div>');
   for(const card of box.querySelectorAll('[data-note-id]'))for(const button of card.querySelectorAll('button:not(.note-open)'))button.disabled=!canEdit()||noteJobs.has(card.dataset.noteId);
 }
 function renderSettings(){
@@ -209,16 +489,72 @@ function renderSettings(){
   $('#autoLoginStatus').textContent=auth.persistent?`伺服器自動登入已啟用${expiryText}`:auth.phase==='legacy-auto'?'已透過瀏覽器的 Google 工作階段自動登入，不需要再按重新授權。':!state.authReady?'正在檢查自動登入設定…':auth.serverReady?(p?'正在改用現有 Google 工作階段自動連線。':'自動登入服務已就緒；首次連線後會自動保持登入。'):auth.configAvailable?'已啟用瀏覽器工作階段自動登入；伺服器長效登入設定見 DEPLOY.md。':'暫時無法確認自動登入服務，恢復連線後會重試。';
   $('#workspaceStatus').textContent=state.workspace?`${state.workspace.name||'共享行事曆'} · ${{owner:'擁有者',editor:'可編輯',viewer:'唯讀'}[state.workspace.role]||''} · ${state.members.length||'—'} 位成員`:'登入後可加入共享工作區。';
   setHtml($('#workspaceMembers'),state.members.map(m=>`<div class="workspace-member">${esc(m.name||m.email)}<small>${esc(m.email)} · ${{owner:'擁有者',editor:'編輯者',viewer:'唯讀'}[m.role]||''}</small></div>`).join(''));$('#driveStatus').textContent=state.workspace?'共享資料夾已連線':state.driveRoot?'已記住資料夾，等待連線確認':'';$('#lastSync').textContent=formatDateTime(state.lastSync);
-  ['quickAddBtn','addEventBtn','addNoteBtn','saveItemBtn','deleteItemBtn','restoreBtn','addCategoryBtn'].forEach(id=>$('#'+id).disabled=!canEdit());$('#backupBtn').disabled=state.backingUp||state.saving||state.restoring||state.workspace?.role==='viewer';$('#syncBtn').disabled=state.syncing||state.restoring;$('#timezoneInput').disabled=state.workspace?.role==='viewer';renderCategories();
+  ['quickAddBtn','addEventBtn','addNoteBtn','saveItemBtn','deleteItemBtn','restoreBtn','addCategoryBtn'].forEach(id=>$('#'+id).disabled=!canEdit());$('#backupBtn').disabled=state.backingUp||state.saving||state.restoring||state.workspace?.role==='viewer';$('#syncBtn').setAttribute('aria-busy',String(!!(state.syncing||state.authBusy)));
+  $('#syncBtn').title=active?'立即同步':'查看帳號設定';$('#syncBtn').setAttribute('aria-label',$('#syncBtn').title);
+  $('#syncBtn').disabled=state.syncing||state.restoring;$('#timezoneInput').disabled=state.workspace?.role==='viewer';renderCategories();
 }
 function renderCategories(){const box=$('#categoryList');setHtml(box,state.categories.map((c,i)=>`<span class="category-chip">${esc(c)}<button data-category="${i}" aria-label="移除 ${esc(c)} 分類">×</button></span>`).join(''));box.querySelectorAll('button').forEach(b=>{b.disabled=!canEdit();b.onclick=()=>task(async()=>{state.categories.splice(Number(b.dataset.category),1);await setMeta('categories',state.categories);renderCategories();await savePreferences()})})}
 async function addCategory(){if(!canEdit())return;const value=$('#newCategory').value.trim();if(!value)return;if(state.categories.includes(value)){toast('此分類已存在');return}state.categories.push(value.slice(0,40));$('#newCategory').value='';await setMeta('categories',state.categories);renderCategories();await savePreferences()}
 async function savePreferences(){await setMeta('preferencesPending',true);if(connected()&&state.workspace){await api('/api/settings',{method:'PUT',body:JSON.stringify({timezone:state.timezone,categories:state.categories})});await setMeta('preferencesPending',false);toast('設定已同步')}else await setMeta('preferencesPending',true)}
 async function updateQueueStatus(){const q=await listQueue();$('#queueCount').textContent=q.length;const box=$('#queueErrors');box.replaceChildren();for(const op of q.filter(x=>x.error).slice(0,5)){const p=document.createElement('p');p.textContent=`${op.item.title}：${friendly(new Error(op.error))}`;box.append(p);if(op.server){const keep=document.createElement('button');keep.textContent='保留雲端版本';keep.className='secondary';keep.onclick=()=>task(async()=>{await acknowledge(op,op.server);await loadLocal();renderAll();updateQueueStatus()});box.append(keep)}}return q.length;}
 function timeOptions(max,value){return Array.from({length:max+1},(_,i)=>`<option value="${i}"${i===value?' selected':''}>${String(i).padStart(2,'0')}</option>`).join('')}
-function dateTimeHtml(prefix,label,value,optional=false){const p=value?zonedParts(value,state.timezone):null;return `<section class="dt24-block"><div class="dt24-title">${label}<span class="format-24h">24 小時制</span></div><div class="dt24-date-field"><label for="${prefix}Date" class="dt24-label">日期${optional?'（可留空）':''}</label><input id="${prefix}Date" type="date" value="${p?dateKey(p.year,p.month,p.day):''}" ${optional?'':'required'}></div><div class="dt24-time-row"><div class="dt24-time-field"><label for="${prefix}Hour" class="dt24-label">時</label><select id="${prefix}Hour" aria-label="${label} 小時">${timeOptions(23,p?.hour??9)}</select></div><span class="dt24-colon">:</span><div class="dt24-time-field"><label for="${prefix}Minute" class="dt24-label">分</label><select id="${prefix}Minute" aria-label="${label} 分鐘">${timeOptions(59,p?.minute??0)}</select></div></div></section>`}
+function dateTimeHtml(prefix,label,value,optional=false){const p=value?zonedParts(value,state.timezone):null;return `<section class="dt24-block"><div class="dt24-title">${label}<span class="format-24h">24 小時制</span></div><div class="dt24-date-field"><label for="${prefix}Date" class="dt24-label">日期${optional?'（可留空）':''}</label><input id="${prefix}Date" type="date" min="1000-01-01" max="9998-12-31" aria-label="${label}日期" value="${p?dateKey(p.year,p.month,p.day):''}" ${optional?'':'required'}></div><div class="dt24-time-row"><div class="dt24-time-field"><label for="${prefix}Hour" class="dt24-label">時</label><select id="${prefix}Hour" aria-label="${label} 小時">${timeOptions(23,p?.hour??9)}</select></div><span class="dt24-colon">:</span><div class="dt24-time-field"><label for="${prefix}Minute" class="dt24-label">分</label><select id="${prefix}Minute" aria-label="${label} 分鐘">${timeOptions(59,p?.minute??0)}</select></div></div></section>`}
 function readDateTime(prefix,optional=false){const value=$('#'+prefix+'Date').value;if(!value&&optional)return null;if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new Error('請設定有效日期');const [year,month,day]=value.split('-').map(Number);const d=fromZoned({year,month,day,hour:Number($('#'+prefix+'Hour').value),minute:Number($('#'+prefix+'Minute').value),second:0},state.timezone);if(!d)throw new Error('此時間在指定時區不存在，請調整日期或時間');return d.toISOString()}
 function setDateTime(prefix,value){const p=zonedParts(value,state.timezone);$('#'+prefix+'Date').value=dateKey(p.year,p.month,p.day);$('#'+prefix+'Hour').value=p.hour;$('#'+prefix+'Minute').value=p.minute;}
+function bindEventTime(automatic){
+  const allDay=$('#fAllDay'),duration=$('#duration');
+  let minutes=60,manualAllDay=false;
+  function reflect(){
+    let selected=0;
+    if(!allDay.checked){
+      try{selected=(Date.parse(readDateTime('fEnd'))-Date.parse(readDateTime('fStart')))/60000}catch{}
+    }
+    document.querySelectorAll('[data-minutes]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.minutes)===selected)));
+  }
+  function adjust(){
+    if(automatic){
+      if(allDay.checked){
+        if(!manualAllDay)$('#fEndDate').value=$('#fStartDate').value;
+      }else{
+        try{setDateTime('fEnd',new Date(Date.parse(readDateTime('fStart'))+minutes*60000))}catch{}
+      }
+    }
+    reflect();
+  }
+  function toggle(){
+    duration.hidden=allDay.checked;
+    for(const prefix of ['fStart','fEnd']){
+      $('#'+prefix+'Date').closest('.dt24-block').classList.toggle('all-day',allDay.checked);
+      for(const part of ['Hour','Minute'])$('#'+prefix+part).disabled=allDay.checked;
+    }
+    reflect();
+  }
+  for(const suffix of ['Date','Hour','Minute']){
+    $('#fStart'+suffix).addEventListener('change',adjust);
+    $('#fEnd'+suffix).addEventListener('change',()=>{
+      if(allDay.checked)manualAllDay=true;
+      automatic=false;reflect();
+    });
+  }
+  allDay.onchange=()=>{toggle();adjust()};
+  duration.onclick=e=>{
+    const button=e.target.closest('button[data-minutes]');if(!button||allDay.checked)return;
+    if(!$('#fStartDate').reportValidity())return;
+    minutes=Number(button.dataset.minutes);automatic=true;adjust();
+    $('#fEndDate').dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  toggle();
+}
+function allDayRange(first,last,timezone){
+  if(!first||!last||last<first)throw new Error('全天行程的結束日期不可早於開始日期');
+  function midnight(key){
+    const [year,month,day]=key.split('-').map(Number);
+    const instant=fromZoned({year,month,day,hour:0,minute:0,second:0},timezone);
+    if(!instant)throw new Error('指定時區沒有此日期的午夜，請調整日期');
+    return instant.toISOString();
+  }
+  return {start_at:midnight(first),end_at:midnight(shiftDay(last,1))};
+}
 function categoryHtml(value=''){return `<label for="fCategory">分類</label><div class="input-action"><input id="fCategory" list="categoryOptions" value="${esc(value)}" maxlength="40" placeholder="搜尋或輸入分類"><button id="editorNewCategory" type="button" class="secondary" aria-label="加入分類">＋</button></div><datalist id="categoryOptions">${state.categories.map(c=>`<option value="${esc(c)}"></option>`).join('')}</datalist>`}
 function attachmentRows(items){return items.map((a,i)=>`<div class="attachment">${icon('clip')}<div class="attachment-body"><button class="attachment-download" type="button" data-attachment-index="${i}" aria-label="下載 ${esc(a.name||'附件')}">${esc(a.name||'附件')}</button><p class="attachment-status hint" role="status"></p></div><span class="meta">${bytes(a.size)}</span></div>`).join('')}
 function attachmentsHtml(items){return `<div class="attachment-list" id="editorAttachments">${attachmentRows(items)}</div><label for="fFiles">新增照片／附件</label><input class="upload-input" id="fFiles" type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"><p class="hint">點附件名稱可直接下載。上傳會先儲存文字；附件需登入並連線。</p>`}
@@ -269,35 +605,36 @@ async function openEditor(kind,item=null){
   const now=zonedParts(new Date(),state.timezone),[year,month,day]=state.selected.split('-').map(Number);const start=fromZoned({year,month,day,hour:now.hour,minute:now.minute,second:0},state.timezone)||new Date();
   const value=item?structuredClone(item):{id:crypto.randomUUID(),title:'',start_at:start.toISOString(),end_at:new Date(start.getTime()+3600000).toISOString(),reminder_minutes:[0],attachment_meta:[],created_at:new Date().toISOString(),revision:0};
   const stale=!!raw&&(raw.base!==base||raw.timezone!==timezone);
-  state.editing={kind,item:value,existing:base!==null,dirty:false,key,scope,base,timezone,stale};
+  state.editing={kind,item:value,initialStart:value.start_at,existing:base!==null,dirty:false,key,scope,base,timezone,stale};
   $('#editorStatus').hidden=true;$('#editorStatus').textContent='';
   $('#editorTitle').textContent=(state.editing.existing?'編輯':'新增')+(kind==='events'?'行程':'備註');$('#saveItemBtn').textContent=kind==='events'?'儲存行程':'儲存備註';$('#deleteItemBtn').classList.toggle('hidden',!state.editing.existing);$('#discardDraftBtn').classList.toggle('hidden',!restored);
   let content=`<label for="fTitle">標題</label><input id="fTitle" maxlength="300" required value="${esc(value.title)}" placeholder="${kind==='events'?'行程名稱':'備註標題'}">`;
-  if(kind==='events')content+=`<div class="check-row"><label><input id="fAllDay" type="checkbox" ${value.all_day?'checked':''}>全天</label><label><input id="fCompleted" type="checkbox" ${value.completed?'checked':''}>已完成</label></div>${dateTimeHtml('fStart','開始',value.start_at)}${dateTimeHtml('fEnd','結束',value.all_day&&value.end_at?new Date(Date.parse(value.end_at)-1).toISOString():(value.end_at||new Date(Date.parse(value.start_at)+3600000).toISOString()))}${categoryHtml(value.category)}<label>提醒</label><div class="check-row">${[[0,'準時'],[10,'10 分鐘前'],[60,'1 小時前'],[1440,'1 天前'],[10080,'1 週前']].map(([n,t])=>`<label><input type="checkbox" name="reminder" value="${n}" ${(value.reminder_minutes||[]).includes(n)?'checked':''}>${t}</label>`).join('')}</div><details class="editor-section" ${value.repeat_rule||value.location||value.description?'open':''}><summary>更多選項</summary><label for="fRepeat">重複</label><select id="fRepeat"><option value="">不重複</option><option value="daily">每天</option><option value="weekly">每週</option><option value="monthly">每月</option><option value="yearly">每年</option></select><label for="fLocation">地點</label><input id="fLocation" maxlength="500" value="${esc(value.location)}"><label for="fDescription">說明</label><textarea id="fDescription" maxlength="30000">${esc(value.description)}</textarea></details>`;
+  if(kind==='events')content+=`<div class="check-row"><label><input id="fAllDay" type="checkbox" ${value.all_day?'checked':''}>全天</label><label><input id="fCompleted" type="checkbox" ${value.completed?'checked':''}>已完成</label></div>${dateTimeHtml('fStart','開始',value.start_at)}${dateTimeHtml('fEnd','結束',value.all_day&&value.end_at?new Date(Date.parse(value.end_at)-1).toISOString():(value.end_at||new Date(Date.parse(value.start_at)+3600000).toISOString()))}<div id="duration" class="duration" role="group" aria-label="快速設定時長"><span>時長</span><button type="button" data-minutes="30">30 分鐘</button><button type="button" data-minutes="60">1 小時</button><button type="button" data-minutes="90">1.5 小時</button><button type="button" data-minutes="120">2 小時</button></div>${categoryHtml(value.category)}<label>提醒</label><div class="check-row">${[[0,'準時'],[10,'10 分鐘前'],[60,'1 小時前'],[1440,'1 天前'],[10080,'1 週前']].map(([n,t])=>`<label><input type="checkbox" name="reminder" value="${n}" ${(value.reminder_minutes||[]).includes(n)?'checked':''}>${t}</label>`).join('')}</div><details class="editor-section" ${value.repeat_rule||value.location||value.description?'open':''}><summary>重複、地點與說明</summary><label for="fRepeat">重複</label><select id="fRepeat"><option value="">不重複</option><option value="daily">每天</option><option value="weekly">每週</option><option value="monthly">每月</option><option value="yearly">每年</option></select><label for="fLocation">地點</label><input id="fLocation" maxlength="500" value="${esc(value.location)}"><label for="fDescription">說明</label><textarea id="fDescription" maxlength="30000">${esc(value.description)}</textarea></details>`;
   else content+=`<label for="fContent">內容</label><textarea id="fContent" maxlength="60000" rows="6">${esc(value.content)}</textarea>${categoryHtml(value.category)}<label for="fTags">標籤（以逗號分隔）</label><input id="fTags" value="${esc((value.tags||[]).join(', '))}"><div class="check-row"><label><input id="fPinned" type="checkbox" ${value.pinned?'checked':''}>置頂</label><label><input id="fCompleted" type="checkbox" ${value.completed?'checked':''}>已完成</label></div>${dateTimeHtml('fReminderAt','提醒時間',value.reminder_at,true)}`;
   $('#editorFields').innerHTML=content+attachmentsHtml(value.attachment_meta||[]);$('#uploadPanel').classList.add('hidden');
   $('#editorAttachments').onclick=e=>{const button=e.target.closest('button[data-attachment-index]');if(button)task(()=>saveAttachmentDownload(button))};
   $('#editorNewCategory').onclick=()=>task(async()=>{const c=$('#fCategory').value.trim();if(!c)return;if(!state.categories.includes(c)){state.categories.push(c);await setMeta('categories',state.categories);renderCategories();await savePreferences();$('#categoryOptions').innerHTML=state.categories.map(c=>`<option value="${esc(c)}"></option>`).join('');toast('已加入分類')}});
-  if(kind==='events'){
-    $('#fRepeat').value=value.repeat_rule||'';let autoEnd=!state.editing.existing;
-    for(const suffix of ['Date','Hour','Minute']){$('#fStart'+suffix).addEventListener('change',()=>{if(autoEnd){try{setDateTime('fEnd',new Date(Date.parse(readDateTime('fStart'))+3600000))}catch{}}});$('#fEnd'+suffix).addEventListener('change',()=>{autoEnd=false})}
-    const toggle=()=>{const checked=$('#fAllDay').checked;for(const prefix of ['fStart','fEnd'])for(const part of ['Hour','Minute'])$('#'+prefix+part).disabled=checked};$('#fAllDay').onchange=toggle;toggle();
-  }
+  if(kind==='events')$('#fRepeat').value=value.repeat_rule||'';
   if(raw&&Array.isArray(raw.fields)){
     const fields=new Map(editorDraftFields().map(el=>[draftFieldId(el),el]));
     raw.fields.forEach(([key,result])=>{const el=fields.get(key);if(!el)return;if(el.type==='checkbox')el.checked=result===true;else if(typeof result==='string')el.value=result});
-    $('#fAllDay')?.dispatchEvent(new Event('change'));
   }
+  if(kind==='events')bindEventTime(!state.editing.existing&&!restored);
   $('#editorFields').oninput=()=>{state.editing.dirty=true;$('#discardDraftBtn').classList.remove('hidden');clearTimeout(draftTimer);draftTimer=setTimeout(()=>{task(persistDraft)},350)};
-  if(state.workspace?.role==='viewer')$('#editorFields').querySelectorAll('input,textarea,select,button:not(.attachment-download)').forEach(x=>x.disabled=true);
+  if(state.workspace?.role==='viewer'){
+    $('#editorTitle').textContent=kind==='events'?'查看行程':'查看備註';
+    $('#editorFields').querySelectorAll('input,textarea,select,button:not(.attachment-download)').forEach(x=>x.disabled=true);
+  }
   renderSettings();setupViewport();editorOpener=document.activeElement;$('#editorDialog').showModal();$('#editorFields').scrollTop=0;
+  if(!state.editing.existing&&!restored&&canEdit()&&matchMedia('(pointer:fine)').matches)$('#fTitle').focus({preventScroll:true});
   if(restored)toast(stale?'原始資料或時區已變更。請先複製要保留的內容，再捨棄草稿並重新編輯；不會覆蓋新版。':'已載入此筆草稿。附件需重新選取。');
 }
 function readEditor(validate=true){
   const ed=state.editing;if(!ed)return null;const title=$('#fTitle').value.trim();if(validate&&!title)throw new Error('請輸入標題');const item={...ed.item,title,category:$('#fCategory').value.trim(),completed:$('#fCompleted').checked,updated_at:new Date().toISOString(),deleted_at:null};
   if(ed.kind==='events'){
-    item.start_at=readDateTime('fStart');item.end_at=readDateTime('fEnd');item.all_day=$('#fAllDay').checked;
-    if(item.all_day){const a=zonedParts(item.start_at,state.timezone),b=zonedParts(item.end_at,state.timezone);const dayEnd=new Date(Date.UTC(b.year,b.month-1,b.day+1));item.start_at=fromZoned({...a,hour:0,minute:0,second:0},state.timezone).toISOString();item.end_at=fromZoned({year:dayEnd.getUTCFullYear(),month:dayEnd.getUTCMonth()+1,day:dayEnd.getUTCDate(),hour:0,minute:0,second:0},state.timezone).toISOString();}
+    item.all_day=$('#fAllDay').checked;
+    if(item.all_day)Object.assign(item,allDayRange($('#fStartDate').value,$('#fEndDate').value,state.timezone));
+    else{item.start_at=readDateTime('fStart');item.end_at=readDateTime('fEnd')}
     if(validate&&item.end_at<item.start_at)throw new Error('結束時間不可早於開始時間');item.repeat_rule=$('#fRepeat').value;item.location=$('#fLocation').value;item.description=$('#fDescription').value;item.reminder_minutes=$$('input[name="reminder"]:checked').map(x=>Number(x.value));
   }else {item.content=$('#fContent').value;item.tags=$('#fTags').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean);item.pinned=$('#fPinned').checked;item.reminder_at=readDateTime('fReminderAt',true)}
   return item;
@@ -321,12 +658,16 @@ async function saveEditor(){
   if(!canEdit()||!state.editing||state.editing.closing)return;
   const ed=state.editing;if(ed.scope!==getScope())throw new Error('ACCOUNT_CHANGED');
   if(ed.stale||ed.timezone!==state.timezone)throw new Error('EDITOR_CONFLICT');
-  let item=readEditor(),textSaved=false;const files=[...$('#fFiles').files];state.saving=true;renderSettings();$('#editorCloseBtn').disabled=true;$('#editorCancelBtn').disabled=true;
+  let item=readEditor(),textSaved=false;
+  const wasNew=!ed.existing,files=[...$('#fFiles').files];
+  state.saving=true;renderSettings();
+  $('#editorFields').inert=true;$('#editorCloseBtn').disabled=true;$('#editorCancelBtn').disabled=true;
+  $('#discardDraftBtn').disabled=true;$('#saveItemBtn').textContent='儲存中…';
   try{
     if(syncPromise)await syncPromise.catch(()=>{});
     if(ed.scope!==getScope()||state.workspace?.role==='viewer'||ed.timezone!==state.timezone)throw new Error('EDITOR_CONFLICT');
     item=await saveRemote(ed.kind,item,{scope:ed.scope,base:ed.base});textSaved=true;ed.item=item;ed.existing=true;ed.dirty=false;ed.base=editorBase(item);
-    await setMeta(ed.key,null);ed.key=draftKey(ed.kind,item.id);$('#discardDraftBtn').classList.add('hidden');await loadLocal();renderAll();
+    await setMeta(ed.key,null);ed.key=draftKey(ed.kind,item.id);$('#discardDraftBtn').classList.add('hidden');
     if(files.length){
       if(!navigator.onLine||!connected()||!state.workspace)throw new Error('文字已儲存；附件請在登入、連線並加入共享工作區後重試。');
       state.folders=state.folders||await ensureAppFolders(state.driveRoot);const folder=await getOrCreateItemFolder(state.folders.attachments.id,item.id);uploadController=new AbortController();$('#uploadPanel').classList.remove('hidden');
@@ -337,9 +678,20 @@ async function saveEditor(){
         item=await saveRemote(ed.kind,item,{scope:ed.scope,base:ed.base});ed.item=item;ed.base=editorBase(item);
       }
     }
-    await setMeta(ed.key,null);state.editing=null;closeEditorDialog();toast(connected()?'已儲存，準備同步':'已儲存在此裝置');
+    await setMeta(ed.key,null);state.editing=null;closeEditorDialog();
+    if(ed.kind==='events'&&state.view==='calendar'&&!$('#eventSearch').value&&
+       (wasNew||item.start_at!==ed.initialStart)&&!item.repeat_rule){
+      const next=dateKeyInZone(item.start_at,state.timezone);
+      if(next!==state.selected)selectDate(next);
+    }
+    toast(connected()?'已儲存，準備同步':'已儲存在此裝置');
   }catch(e){toast(textSaved?`文字已儲存。${friendly(e)}`:friendly(e));if(textSaved){$('#fFiles').value='';$('#editorAttachments').innerHTML=attachmentRows(item.attachment_meta||[])}}
-  finally{state.saving=false;uploadController=null;$('#uploadPanel').classList.add('hidden');$('#editorCloseBtn').disabled=false;$('#editorCancelBtn').disabled=false;await loadLocal();renderAll();await updateQueueStatus();if(connected())task(()=>syncAll(false));activateReadyUpdate()}
+  finally{
+    state.saving=false;uploadController=null;$('#uploadPanel').classList.add('hidden');
+    $('#editorFields').inert=false;$('#editorCloseBtn').disabled=false;$('#editorCancelBtn').disabled=false;
+    $('#discardDraftBtn').disabled=false;$('#saveItemBtn').textContent=ed.kind==='events'?'儲存行程':'儲存備註';
+    await loadLocal();renderAll();await updateQueueStatus();if(connected())task(()=>syncAll(false));activateReadyUpdate();
+  }
 }
 async function deleteEditor(){if(!canEdit()||!state.editing?.existing)return;const ed=state.editing;if(ed.closing||ed.stale)return;if(!confirm(`刪除「${ed.item.title}」？已上傳的 Drive 附件會保留。`))return;await deleteRemote(ed.kind,ed.item,{scope:ed.scope,base:ed.base});await setMeta(ed.key,null);ed.dirty=false;await closeEditor();await loadLocal();renderAll();updateQueueStatus();toast('刪除已儲存，連線後同步');if(connected())task(()=>syncAll(false))}
 let autoLoginPromise=null,pendingNotice=false;
@@ -437,14 +789,19 @@ async function confirmRestore(){
     if(validTimezone(pending.data.timezone||''))await setMeta('timezone',pending.data.timezone);if(Array.isArray(pending.data.settings?.categories))await setMeta('categories',pending.data.settings.categories);
     await loadLocal();renderAll();pendingRestore=null;$('#restoreDialog').close();toast('還原完成；還原前資料已保存為復原備份');
   }catch(e){$('#restoreProgress').textContent=`${friendly(e)} 若連線在回應前中斷，請先重新同步確認結果，再重新預覽。`;throw e}
-  finally{state.restoring=false;$('#restoreConfirmBtn').disabled=false;$('#restoreCancelBtn').disabled=false;$('#restoreCloseBtn').disabled=false;renderSettings();await updateQueueStatus();activateReadyUpdate()}
+  finally{state.restoring=false;$('#restoreConfirmBtn').disabled=false;$('#restoreCancelBtn').disabled=false;$('#restoreCloseBtn').disabled=false;renderAll();await updateQueueStatus();activateReadyUpdate()}
 }
 async function resumePush(){if(!state.workspace)return;const sub=await subscriptionState();if(sub.subscription&&sub.permission==='granted')await enablePush({requestPermission:false});await refreshPush()}
 async function refreshPush(){const info=await subscriptionState();$('#pushStatus').textContent=info.supported?(info.permission==='denied'?'通知已封鎖，請至瀏覽器或系統設定允許。':info.subscription?'此裝置已訂閱通知':info.permission==='granted'?'已允許通知，尚未完成此裝置訂閱':'尚未啟用通知'):'此環境未提供 Web Push；iPhone／iPad 請由加入主畫面的 App 開啟。';if(connected()&&state.workspace){try{const r=await api('/api/push/diagnostics');$('#pushDiagnostics').textContent=`伺服器設定：${r.configured?'完成':'尚未完成'}；帳號裝置 ${r.devices.length} 個。${r.deliveries.map(x=>`${{accepted:'服務已接受',retry:'等待重試',sending:'處理中',gone:'訂閱失效'}[x.status]||x.status} ${x.n}`).join('、')}。系統勿擾、通知摘要或權限可能影響畫面顯示。`}catch(e){$('#pushDiagnostics').textContent=friendly(e)}}}
 function setupViewport(){
   const viewport=window.visualViewport;const height=viewport?.height||innerHeight;document.documentElement.style.setProperty('--dialog-height',height+'px');document.documentElement.style.setProperty('--dialog-top',(viewport?.offsetTop||0)+'px');
-  // The shell fills the layout viewport; only the editor follows the on-screen keyboard.
-  if(!$('#editorDialog').open)document.documentElement.style.setProperty('--app-height',innerHeight+'px');
+  // With an on-screen keyboard, keep search results above it. Pinch zoom
+  // continues to use the layout viewport, so zoom does not reflow the list.
+  if(!$('#editorDialog').open){
+    const search=document.activeElement?.type==='search'&&(viewport?.scale||1)===1&&height<innerHeight-110;
+    document.body.classList.toggle('search-keyboard',search);
+    document.documentElement.style.setProperty('--app-height',(search?height:innerHeight)+'px');
+  }
 }
 addEventListener('resize',()=>{setupViewport();scheduleFit()});window.visualViewport?.addEventListener('resize',setupViewport);window.visualViewport?.addEventListener('scroll',setupViewport);
 async function registerWorker(){
@@ -459,18 +816,20 @@ async function registerWorker(){
 }
 async function checkUpdate(silent=false,force=false){
   if(updatePromise)return updatePromise;
+  for(const button of [$('#checkUpdateBtn'),$('#forceUpdateBtn')])button.disabled=true;
+  if(!silent)$('#updateStatus').textContent=force?'正在確認下載檔案…':'正在檢查最新版本…';
   updatePromise=(async()=>{
     const r=await fetch(`./version.json?t=${Date.now()}`,{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw new Error('版本資訊暫時無法取得');const v=await r.json();$('#latestVersion').textContent=v.version||'未知';$('#releaseNotes').textContent=v.notes?`版本說明：${v.notes}`:'';if(pendingNotice&&v.version===cfg.VERSION){pendingNotice=false;toast(`已更新至 ${cfg.VERSION}${v.notes?'：'+v.notes:''}`)}
     if(v.version===cfg.VERSION&&!force){sessionStorage.removeItem('calendar-update-reloading');sessionStorage.removeItem('calendar-update-target');$('#updateStatus').textContent='目前已是最新版本；啟動時會自動檢查。';if(!silent)toast('目前已是最新版本');return;}
-    if(Number(v.build)<Number(cfg.BUILD)){if(!silent)toast('伺服器版本較舊，已保留目前版本');return;}
+    if(Number(v.build)<Number(cfg.BUILD)){$('#updateStatus').textContent='伺服器版本較舊，已保留目前版本。';if(!silent)toast('伺服器版本較舊，已保留目前版本');return;}
     if(sessionStorage.getItem('calendar-update-target')===v.version&&v.version!==cfg.VERSION){$('#updateStatus').textContent='已偵測到更新，但部分檔案尚未一致；稍後再檢查。';return;}
     waitingVersion=v.version;if(!registration)await registerWorker();if(!registration)throw new Error('此瀏覽器無法自動更新');
     $('#updateStatus').textContent='正在準備新版本…';await registration.update();
     if(force&&v.version===cfg.VERSION){if(updateBusy()){toast('請先完成編輯或上傳後重試');return;}const name=`calendar-notes:${new URL('./',location.href).pathname}:${cfg.VERSION}`;const cache=await caches.open(name);const paths=Object.keys(v.assets||{});if(!paths.length)throw new Error('版本檔案缺少完整性資訊');const downloads=await Promise.all(paths.map(async path=>{const response=await fetch(path,{cache:'reload',signal:AbortSignal.timeout(15000)});if(!response.ok)throw new Error('程式檔案下載未完成');const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer()))).map(n=>n.toString(16).padStart(2,'0')).join('');if(digest!==v.assets[path])throw new Error('程式檔案尚未發布完整，已保留目前版本');return [path,response]}));if(updateBusy()){toast('請先完成正在進行的操作，再檢查更新。');return;}for(const [path,response] of downloads)await cache.put(path,response);reloadPending=true;activateReadyUpdate();return;}
     activateReadyUpdate();
-  })().catch(e=>{$('#latestVersion').textContent='暫時無法檢查';$('#updateStatus').textContent='離線時可繼續使用；連線後會再次檢查。';if(!silent)throw e}).finally(()=>{updatePromise=null});return updatePromise;
+  })().catch(e=>{$('#latestVersion').textContent='暫時無法檢查';$('#updateStatus').textContent='離線時可繼續使用；連線後會再次檢查。';if(!silent)throw e}).finally(()=>{updatePromise=null;for(const button of [$('#checkUpdateBtn'),$('#forceUpdateBtn')])button.disabled=false});return updatePromise;
 }
-function updateBusy(){return !!(state.editing||state.saving||state.restoring||state.backingUp||state.syncing||state.switching||state.authBusy||noteJobs.size||$('#quickDialog').open||$('#restoreDialog').open);}
+function updateBusy(){return !!(state.editing||state.saving||state.restoring||state.backingUp||state.syncing||state.switching||state.authBusy||noteJobs.size||$('#jumpDialog').open||$('#quickDialog').open||$('#restoreDialog').open);}
 function activateReadyUpdate(){
   if(!registration?.waiting&&!reloadPending)return;
   if(updateBusy()){$('#updateStatus').textContent='新版本已準備完成；操作結束後自動更新。';return;}
@@ -478,7 +837,7 @@ function activateReadyUpdate(){
   if(waitingVersion){sessionStorage.setItem('calendar-update-target',waitingVersion);sessionStorage.removeItem('calendar-update-reloading')}
   registration.waiting.postMessage({type:'ACTIVATE_UPDATE'});
 }
-async function openDeepLink(value){try{const u=new URL(value,location.href);if(u.searchParams.get('new')){await openEditor(u.searchParams.get('new')==='note'?'notes':'events');history.replaceState(null,'',new URL('./',location.href));return;}const kind=u.searchParams.get('open'),id=u.searchParams.get('id');if(!id||!['event','note'].includes(kind))return;const table=kind==='event'?'events':'notes';let item=state[table].find(x=>x.id===id);if(!item&&connected()){await (state.workspace?syncAll(false):connectWorkspace(false));item=state[table].find(x=>x.id===id)}if(item){if(state.editing){toast('提醒已開啟，請先完成目前的編輯');return}if(table==='notes')showView('notes');await openEditor(table,item)}}catch(e){toast(friendly(e))}}
+async function openDeepLink(value){try{const u=new URL(value,location.href);if(u.searchParams.get('new')){await openEditor(u.searchParams.get('new')==='note'?'notes':'events');history.replaceState(null,'',new URL('./',location.href));return;}const kind=u.searchParams.get('open'),id=u.searchParams.get('id');if(!id||!['event','note'].includes(kind))return;const table=kind==='event'?'events':'notes';let item=state[table].find(x=>x.id===id);if(!item&&connected()){await (state.workspace?syncAll(false):connectWorkspace(false));item=state[table].find(x=>x.id===id)}if(item){if(state.editing){toast('提醒已開啟，請先完成目前的編輯');return}if(table==='notes')showView('notes');else{showView('calendar');if(!item.repeat_rule||!eventsOn(state.selected).includes(item))selectDate(dateKeyInZone(item.start_at,state.timezone))}await openEditor(table,item);history.replaceState(null,'',new URL('./',location.href))}}catch(e){toast(friendly(e))}}
 boot().catch(e=>{console.error(e);status('啟動未完成');toast(friendly(e))});
 
 async function importGuest(){

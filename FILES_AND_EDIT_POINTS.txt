@@ -1,7 +1,8 @@
-CalendarNotesPWA V3_0 - 扁平化檔案
+CalendarNotesPWA V3_4 - 部署檔案位於同一層
+由 V3_3 升級，請先看 UPDATE_V3_4.txt。
 （V3_0 新增：theme-init.js 主題初始化、icon-maskable-512.png、badge-96.png；CSP 設定在 index.html。）
 
-主要前端：index.html / app.js / style.css / config.js / service-worker.js
+主要前端：index.html / app.js / planner-ui.js / style.css / config.js / service-worker.js
 Cloudflare Worker：worker.js / wrangler.jsonc
 全新 D1：schema.sql
 既有 V1.4.x D1 升級：migrate_v1_5_0.sql（只執行一次）
