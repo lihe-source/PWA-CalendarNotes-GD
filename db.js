@@ -43,14 +43,21 @@ export async function stage(kind,item,action='put',guard=null) {
     const queue=tx.objectStore('queue'),records=tx.objectStore(kind);
     const write=()=>{queue.get(qid).onsuccess=e=>{
       const prior=e.target.result;
+      const undo=action==='put'&&guard?.undoToken;
+      if(undo&&(prior?.action!=='delete'||prior.undoToken!==undo||prior.deferUntil<=Date.now()||prior.server||scope!==activeScope))return;
+      const hold=action==='delete'&&guard?.undoToken?{deferUntil:guard.deferUntil,undoToken:guard.undoToken}:{};
       const value={...item,revision:Number(prior?.item.revision??item.revision??0)};
       records.put(value);
-      queue.put({qid,kind,item:value,action,generation,scope,queued_at:prior?.queued_at||new Date().toISOString()});
+      queue.put({qid,kind,item:value,action,generation,scope,...hold,queued_at:prior?.queued_at||new Date().toISOString()});
       done(value);
     };};
     if(!guard){write();return;}
     records.get(item.id).onsuccess=e=>{
       const current=e.target.result;
+      if(guard.undoToken&&action==='put'){
+        if(current?.deleted_at&&scope===activeScope)write();
+        return;
+      }
       const signature=current&&!current.deleted_at?JSON.stringify([Number(current.revision||0),current.updated_at||'',current.deleted_at||'']):null;
       if(signature===guard.base&&scope===activeScope)write();
     };

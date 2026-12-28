@@ -28,9 +28,11 @@
 <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
 <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
 <symbol id="i-back" viewBox="0 0 24 24"><path d="m9 4-5 5 5 5M4 9h10a6 6 0 1 1 0 12h-2"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
+<symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
 </defs></svg>
 <div id="appShell">
-<header class="app-header"><div class="brand"><img src="icon-192.png" alt="" width="40" height="40"><div><h1>行事曆・備註</h1><button id="statusBtn" class="status-link" title="查看同步狀態"><span id="statusLine">本機資料載入中…</span></button></div></div><div class="header-actions"><span id="headerVersion" class="version"></span><button id="syncBtn" class="icon-btn" aria-label="同步" title="立即同步"><svg><use href="#i-sync"/></svg></button></div></header>
+<header class="app-header"><div class="brand"><img src="icon-192.png" alt="" width="40" height="40"><div><h1>行事曆・備註</h1><button id="statusBtn" class="status-link" title="查看同步狀態"><span id="statusLine">本機資料載入中…</span></button></div></div><div class="header-actions"><button id="wallpaperBtn" type="button" aria-haspopup="dialog" title="匯出完整月份的 PNG 桌布"><svg><use href="#i-camera"/></svg>月曆截圖</button><span id="headerVersion" class="version"></span><button id="syncBtn" class="icon-btn" aria-label="同步" title="立即同步"><svg><use href="#i-sync"/></svg></button></div></header>
 <nav class="bottom-nav" aria-label="主要導覽">
 <button data-view="calendar" class="nav-btn active" aria-current="page"><svg><use href="#i-calendar"/></svg><span>行事曆</span></button>
 <button data-view="notes" class="nav-btn"><svg><use href="#i-note"/></svg><span>備註</span></button>
@@ -108,8 +110,26 @@
 <div id="jumpMonths" role="group" aria-label="月份"></div>
 </div></dialog>
 <dialog id="editorDialog" aria-labelledby="editorTitle"><form id="editorForm"><div class="dialog-head"><h2 id="editorTitle">新增行程</h2><button type="button" id="editorCloseBtn" class="icon-btn" aria-label="關閉"><svg><use href="#i-close"/></svg></button></div><div id="editorFields"></div><p id="editorStatus" role="status" hidden></p><div id="uploadPanel" class="hidden"><span id="uploadStatus"></span><progress id="uploadProgress" max="100" value="0"></progress><button type="button" id="cancelUploadBtn" class="secondary">取消上傳</button></div><div class="dialog-actions"><button type="button" id="deleteItemBtn" class="danger hidden">刪除</button><button type="button" id="discardDraftBtn" class="secondary hidden">捨棄草稿</button><span class="spacer"></span><button type="button" id="editorCancelBtn" class="secondary">關閉</button><button type="submit" id="saveItemBtn" class="primary">儲存</button></div></form></dialog>
+<dialog id="wallpaperDialog" aria-labelledby="wallpaperHeading">
+  <div class="dialog-head"><h2 id="wallpaperHeading">月曆截圖</h2><button type="button" id="closeWallpaper" class="icon-btn" aria-label="關閉"><svg><use href="#i-close"/></svg></button></div>
+  <div class="wallpaper-options">
+    <label>桌布解析度<select id="wallpaperSize">
+      <option value="1920x1080">1920 × 1080（16:9）</option>
+      <option value="1920x1200">1920 × 1200（16:10）</option>
+      <option value="2560x1440">2560 × 1440（16:9）</option>
+      <option value="2560x1600">2560 × 1600（16:10）</option>
+      <option value="3840x2160">3840 × 2160（16:9）</option>
+    </select></label>
+    <label>配色<select id="wallpaperTheme"><option value="dark">深色</option><option value="light">淺色</option></select></label>
+    <label><input id="wallpaperSpace" type="checkbox" checked>左側預留圖示空間</label>
+    <label><input id="wallpaperDone" type="checkbox" checked>顯示已完成</label>
+  </div>
+  <div class="wallpaper-preview"><canvas id="wallpaperCanvas" aria-label="月曆桌布預覽"></canvas></div>
+  <div class="dialog-actions"><p class="hint" role="status" id="wallpaperStatus"></p><button id="downloadWallpaper" type="button" class="primary">下載 PNG</button></div>
+</dialog>
 <dialog id="quickDialog"><div class="quick-menu"><h2>快速新增</h2><button id="quickEvent"><svg><use href="#i-calendar"/></svg>新增行程<span id="quickDate" class="hint"></span></button><button id="quickNote"><svg><use href="#i-note"/></svg>新增備註</button><button id="quickClose" class="secondary">取消</button></div></dialog>
 <dialog id="restoreDialog"><div class="dialog-head"><h2>還原備份</h2><button id="restoreCloseBtn" class="icon-btn" aria-label="關閉">×</button></div><div class="restore-body"><p id="restoreInfo"></p><p>還原會取代目前工作區資料。執行前會下載一份復原備份；確認瀏覽器已保留下載檔案。</p><p>若其他成員在預覽後修改資料，還原會中止，請重新預覽。</p><div id="restoreProgress" role="status"></div></div><div class="dialog-actions"><button id="restoreCancelBtn" class="secondary">取消</button><button id="restoreConfirmBtn" class="primary">確認還原</button></div></dialog>
+<div id="undoBar" hidden><span id="undoLabel" role="status"></span><button id="undoEvent" type="button">復原</button></div>
 <button id="toTopBtn" class="to-top hidden" aria-label="回到最上方">↑</button><div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="config.js"></script><script type="module" src="app.js"></script>
 </body></html>

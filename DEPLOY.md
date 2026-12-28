@@ -1,5 +1,9 @@
 # 部署／升級步驟
 
+**從 V3_4 升級到 V3_5：** 先備份與同步。依 `UPDATE_V3_5.txt` 一次更新 9 個前端檔案和 1 個發布工具。新增的 `wallpaper.js` 和更新後的 `release.mjs` 必須一起提交，確保離線快取完整。既有後端不用重部署或執行 SQL。
+
+## 歷史版本
+
 **從 V3_3 升級到 V3_4：** 先完成同步並備份。依 `UPDATE_V3_4.txt` 把以下 7 個檔案一次提交到 GitHub Pages 原發布目錄：
 `index.html`、`style.css`、`app.js`、`planner-ui.js`、`config.js`、`service-worker.js`、`version.json`。
 不需更新 Worker、遷移 D1 或修改 Google OAuth。發布後在「設定 → 版本更新」確認目前和最新版本皆為 V3_4。

@@ -137,9 +137,9 @@ test('background worker change waits for editing and download-bearing dialog to 
   t.run("state.editing=null;activateReadyUpdate();activateReadyUpdate()");
   assert.deepEqual(t.actions,['reload']);
 });
-test('offline manifest precaches all 20 correct files and rejects a modified resource',async()=>{
+test('offline manifest precaches all 21 correct files and rejects a modified resource',async()=>{
  const version=JSON.parse(read('version.json'));
- assert.equal(version.build,304);assert.equal(version.version,'V3_4');assert.equal(Object.keys(version.assets).length,20);
+ assert.equal(version.build,305);assert.equal(version.version,'V3_5');assert.equal(Object.keys(version.assets).length,21);
  for(const [path,hash] of Object.entries(version.assets)){
    const bytes=readFileSync(new URL(path==='./'?'./index.html':path,import.meta.url));assert.equal(createHash('sha256').update(bytes).digest('hex'),hash);
  }
@@ -290,9 +290,9 @@ test('unchanged events survive a note-only sync, but edited events replace the c
   assert.equal(t.run("eventsOn('2026-12-24')[0].title"),'after');
 });
 test('manual update refreshes displayed version and both actions become usable again',async()=>{
-  const t=appHarness();Object.assign(t.box.window.APP_CONFIG,{VERSION:'V3_4',BUILD:304});
-  t.box.AbortSignal=AbortSignal;t.box.fetch=async()=>Response.json({version:'V3_4',build:304});
-  await t.box.checkUpdate(true);assert.equal(t.get('#latestVersion').textContent,'V3_4');
+  const t=appHarness();Object.assign(t.box.window.APP_CONFIG,{VERSION:'V3_5',BUILD:305});
+  t.box.AbortSignal=AbortSignal;t.box.fetch=async()=>Response.json({version:'V3_5',build:305});
+  await t.box.checkUpdate(true);assert.equal(t.get('#latestVersion').textContent,'V3_5');
   assert.equal(t.get('#checkUpdateBtn').disabled,false);assert.equal(t.get('#forceUpdateBtn').disabled,false);
   t.get('#jumpDialog').open=true;assert.ok(t.run('updateBusy()'));
 });
@@ -344,4 +344,77 @@ test('updated shell references unique controls, local symbols and standalone ass
   assert.equal(css.split('{').length,css.split('}').length);
   assert.match(css,/\.search-keyboard/);
   assert.match(css,/prefers-reduced-motion/);
+});
+
+test('quick actions remain outside the open button, reflect completion and respect viewer role',()=>{
+  const t=appHarness(),e={id:'e1',title:'<會議>',start_at:'2026-12-28T00:30:00Z',completed:true};
+  const html=t.box.eventRow(e);
+  assert.match(html,/event-done/);assert.match(html,/取消完成/);
+  assert.match(html,/data-event-action="delete"/);assert.doesNotMatch(html,/<會議>/);
+  assert.ok(html.indexOf('</button>')<html.indexOf('data-event-action'));
+  t.run("state.workspace={role:'viewer'}");assert.doesNotMatch(t.box.eventRow(e),/data-event-action/);
+});
+test('delete queues a tombstone immediately; undo only matches this exact pending deletion',async()=>{
+  const item={id:'e',title:'A',revision:2,updated_at:'v1'},scope='a:x',until=Date.now()+10000;
+  const t=dbHarness([item]);
+  const removed=await t.box.stage('events',{...item,deleted_at:'deleted'},'delete',{scope,base:editorBase(item),deferUntil:until,undoToken:'key'});
+  assert.ok(removed.deleted_at);assert.equal(t.queue.get('events:e').deferUntil,until);
+  await assert.rejects(t.box.stage('events',item,'put',{scope,undoToken:'other'}),/EDITOR_CONFLICT/);
+  await assert.rejects(t.box.stage('events',item,'put',{scope:'b:x',undoToken:'key'}),/ACCOUNT_CHANGED/);
+  await t.box.stage('events',item,'put',{scope,undoToken:'key'});
+  assert.equal(t.queue.get('events:e').action,'put');assert.equal(t.records.get('e').deleted_at,undefined);
+  await assert.rejects(t.box.stage('events',item,'put',{scope,undoToken:'key'}),/EDITOR_CONFLICT/);
+});
+test('desktop completion toggles, guards repeat series and retains metadata',async()=>{
+  const t=appHarness();
+  const item={id:'1',title:'會議',start_at:'2026-12-28T01:00:00Z',attachment_meta:[{id:'a'}],revision:3};
+  t.box.sample=item;t.run('state.events=[sample]');
+  const writes=[];
+  t.box.saveRemote=async(kind,item,guard)=>{writes.push({kind,item,guard});return item};
+  t.box.loadLocal=async()=>{};t.box.updateQueueStatus=async()=>{};t.box.renderAll=()=>{};
+  await t.box.quickEventAction(item,'toggle');
+  assert.equal(writes[0].item.completed,true);assert.equal(writes[0].guard.base,editorBase(item));
+  assert.deepEqual(writes[0].item.attachment_meta,item.attachment_meta);
+  await t.box.quickEventAction(writes[0].item,'toggle');assert.equal(writes[1].item.completed,false);
+  t.box.confirm=()=>false;
+  await t.box.quickEventAction({...item,repeat_rule:'daily'},'delete');
+  t.run("state.workspace={role:'viewer'}");await t.box.quickEventAction(item,'toggle');
+  assert.equal(writes.length,2);
+});
+
+test('a sync during undo window skips only deferred deletes, then delivers on expiry',async()=>{
+  let now=1000;const posted=[];
+  const queue=[{qid:'events:one',scope:'a',queued_at:'1',kind:'events',action:'delete',undoToken:'k',deferUntil:11000,item:{id:'one'}},
+    {qid:'events:two',scope:'a',queued_at:'2',kind:'events',action:'delete',item:{id:'two'}}];
+  const box=vm.createContext({Date:class extends Date{static now(){return now}},navigator:{onLine:true},accessToken:'mock',getScope:()=> 'a',
+    listQueue:async()=>[...queue],api:async(path,opts)=>{posted.push([path,opts.method]);return {ok:true,item:{}}},
+    acknowledge:async op=>queue.splice(queue.indexOf(op),1)});
+  vm.runInContext(read('api.js').slice(read('api.js').indexOf('async function flush(){')),box);
+  await box.flush();assert.deepEqual(posted,[['/api/events/two','DELETE']]);
+  now=10999;await box.flush();assert.equal(posted.length,1);
+  now=11001;await box.flush();assert.deepEqual(posted[1],['/api/events/one','DELETE']);
+  assert.equal(queue.length,0);
+});
+test('two direct deletes each undo in reverse order and block reloading until resolved',async()=>{
+  const t=appHarness(),a={id:'a',title:'A'},b={id:'b',title:'B'},restored=[];
+  t.box.loadLocal=async()=>{};t.box.renderAll=()=>{};t.box.updateQueueStatus=async()=>{};
+  t.box.deleteRemote=async(_kind,item,guard)=>{assert.ok(guard.undoToken);assert.equal(guard.base,editorBase(item))};
+  t.box.saveRemote=async(_kind,item,guard)=>{assert.ok(guard.undoToken);restored.push(item.id)};
+  await t.box.quickEventAction(a,'delete');await t.box.quickEventAction(b,'delete');
+  assert.equal(t.run('undoStack.length'),2);assert.equal(t.run('updateBusy()'),true);
+  for(let i=0;i<2;i++){
+    const entry=t.run('undoStack.at(-1)');await t.box.quickEventAction(entry.item,'undo',entry);
+  }
+  assert.deepEqual(restored,['b','a']);assert.equal(t.run('updateBusy()'),false);assert.ok(t.get('#undoBar').hidden);
+});
+test('wallpaper button previews a full month regardless of week and active search, and uses the chosen size',()=>{
+  const t=appHarness(),calls=[];
+  t.document.documentElement={dataset:{theme:'light'}};
+  t.box.drawWallpaper=(_canvas,data)=>{calls.push(data);return {overflow:0}};
+  t.get('#wallpaperSize').value='1920x1200';
+  t.run("state.mode='week';selectDate('2026-12-28');bindWallpaper()");
+  t.get('#eventSearch').value='zzz';t.get('#wallpaperBtn').onclick();
+  assert.ok(t.get('#wallpaperDialog').open);assert.equal(t.run('updateBusy()'),true);
+  assert.equal(calls[0].month,'2026-12');assert.equal(calls[0].size,'1920x1200');assert.equal(calls[0].theme,'light');
+  t.get('#wallpaperSize').value='1920x1080';t.get('#wallpaperSize').onchange();assert.equal(calls[1].size,'1920x1080');
 });

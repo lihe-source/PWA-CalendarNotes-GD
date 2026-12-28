@@ -559,3 +559,45 @@ kbd{font:inherit;font-size:.82rem;padding:4px 8px;border-radius:6px;background:v
 .search-keyboard #notesView .page-head,.search-keyboard .calendar-board .toolbar{display:none}
 .search-keyboard #notesView .filter-row{margin-block:4px}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+/* V3_5 — event details and independent desktop actions */
+.event-card{min-width:0}
+.event-actions,#wallpaperBtn{display:none}
+.is-done .event-done{color:var(--muted);background:color-mix(in srgb,var(--muted) 8%,var(--panel))}
+.is-done .event-done :is(.item-title,.event-time,.item-meta,.snippet),.event-dot.done{
+  color:var(--muted);font-style:italic;text-decoration:line-through;text-decoration-thickness:1.5px
+}
+.is-done .event-done,.event-dot.done{filter:grayscale(1)}
+.is-done .event-done{opacity:.83}
+@media(min-width:761px) and (min-height:521px){
+  body[data-view=calendar] #wallpaperBtn{display:inline-flex;color:var(--ink);background:var(--soft);font-size:.92rem;font-weight:600}
+  .event-card:has(.event-actions){border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel2)}
+  .event-card:has(.event-actions) .list-item{border:none;border-radius:0;padding-bottom:10px}
+  .event-card:focus-within,.event-card:has(.list-item:hover){border-color:var(--ink)}
+  .event-actions{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);border-top:1px solid var(--line)}
+  .event-actions button{min-height:45px;background:transparent;padding:5px 2px;gap:5px;border:0;border-radius:0;color:var(--ink);font-size:.86rem;font-weight:600}
+  .event-actions button+button{border-left:1px solid var(--line);color:var(--danger)}
+  .event-actions svg{width:18px;height:18px}
+  .event-actions button:hover{background:var(--soft)}
+  .event-actions button+button:hover{background:color-mix(in srgb,var(--danger) 10%,transparent)}
+  .event-actions button[aria-pressed=true]{color:var(--muted)}
+}
+#undoBar{position:fixed;bottom:calc(26px + var(--safe-bottom));left:50%;transform:translateX(-50%);z-index:1002;display:flex;align-items:center;gap:12px;padding:5px 7px 5px 16px;background:var(--text);color:var(--bg);border-radius:16px;box-shadow:0 6px 24px #0003;max-width:min(560px,90vw);width:max-content}
+#undoLabel{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.925rem}
+#undoEvent{min-height:45px;flex:none;color:var(--primary-text);background:var(--primary);font-weight:650}
+#undoBar:not([hidden])~#toast{bottom:calc(96px + var(--safe-bottom))}
+@media(max-width:760px),(max-height:520px){
+  #undoBar{bottom:calc(72px + var(--safe-bottom))}
+  #undoBar:not([hidden])~#toast{bottom:calc(140px + var(--safe-bottom))}
+}
+#wallpaperDialog{width:min(1050px,94vw);max-height:92dvh;overflow:auto}
+#wallpaperDialog[open]{display:flex;flex-direction:column}
+.wallpaper-options{display:flex;align-items:end;gap:10px 20px;padding:12px 20px;flex-wrap:wrap;flex:none}
+.wallpaper-options label{display:flex;flex-direction:column;gap:6px;margin:0}
+.wallpaper-options label:has(input){flex-direction:row;align-items:center;min-height:46px;cursor:pointer}
+.wallpaper-options select{color:var(--text);font-size:.93rem}
+.wallpaper-preview{display:flex;justify-content:center;min-height:140px;padding:0 20px 14px;flex:1 1 auto}
+#wallpaperCanvas{display:block;max-height:100%;width:100%;min-width:0;object-fit:contain;border-radius:10px;align-self:stretch;height:auto}
+#wallpaperDialog .dialog-actions{justify-content:space-between;flex-wrap:wrap}
+#wallpaperStatus{flex:1;min-width:160px}
+#downloadWallpaper{flex:none;min-height:45px}

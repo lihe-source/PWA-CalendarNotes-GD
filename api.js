@@ -29,6 +29,9 @@ async function flush(){
   let done=0,conflicts=0;const scope=getScope();
   for(const op of (await listQueue()).sort((a,b)=>a.queued_at.localeCompare(b.queued_at))){
     if(op.scope!==scope||getScope()!==scope)throw new Error('ACCOUNT_CHANGED');
+    // Quick delete is already durable locally; allow undo before publishing it.
+    const wait=Number(op.deferUntil)-Date.now();
+    if(op.action==='delete'&&op.undoToken&&wait>0&&wait<=10000)continue;
     if(op.error?.startsWith('刪除衝突')){conflicts++;continue;}
     try{
       const data=await api(`/api/${op.kind}/${encodeURIComponent(op.item.id)}`,{method:op.action==='delete'?'DELETE':'PUT',body:JSON.stringify({...op.item,base_revision:Number(op.item.revision||0),mutation_id:op.generation})});
