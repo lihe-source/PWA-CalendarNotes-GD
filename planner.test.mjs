@@ -89,7 +89,7 @@ test('local guarded save cannot overwrite a newer record or cross workspace',asy
 function appHarness(){
  class Element{
    constructor(){this.children=[];this.attributes=new Map();this.dataset={};this.scrollTop=0;this.value='';this.innerHTML='';this.open=false}
-   get classList(){const set=new Set((this.className||'').split(' '));return {contains:k=>set.has(k),toggle:(k,on)=>{if(on)set.add(k);else set.delete(k);this.className=[...set].join(' ')}};}
+   get classList(){const set=new Set((this.className||'').split(' '));return {contains:k=>set.has(k),add:k=>{set.add(k);this.className=[...set].join(' ')},remove:k=>{set.delete(k);this.className=[...set].join(' ')},toggle:(k,on)=>{if(on)set.add(k);else set.delete(k);this.className=[...set].join(' ')}};}
    setAttribute(k,v){this.attributes.set(k,v)}
    focus(){document.activeElement=this}
    dispatchEvent(e){this.handlers?.[e.type]?.(e)}
@@ -139,7 +139,7 @@ test('background worker change waits for editing and download-bearing dialog to 
 });
 test('offline manifest precaches all 21 correct files and rejects a modified resource',async()=>{
  const version=JSON.parse(read('version.json'));
- assert.equal(version.build,305);assert.equal(version.version,'V3_5');assert.equal(Object.keys(version.assets).length,21);
+ assert.equal(version.build,306);assert.equal(version.version,'V3_6');assert.equal(Object.keys(version.assets).length,21);
  for(const [path,hash] of Object.entries(version.assets)){
    const bytes=readFileSync(new URL(path==='./'?'./index.html':path,import.meta.url));assert.equal(createHash('sha256').update(bytes).digest('hex'),hash);
  }
@@ -290,9 +290,9 @@ test('unchanged events survive a note-only sync, but edited events replace the c
   assert.equal(t.run("eventsOn('2026-12-24')[0].title"),'after');
 });
 test('manual update refreshes displayed version and both actions become usable again',async()=>{
-  const t=appHarness();Object.assign(t.box.window.APP_CONFIG,{VERSION:'V3_5',BUILD:305});
-  t.box.AbortSignal=AbortSignal;t.box.fetch=async()=>Response.json({version:'V3_5',build:305});
-  await t.box.checkUpdate(true);assert.equal(t.get('#latestVersion').textContent,'V3_5');
+  const t=appHarness();Object.assign(t.box.window.APP_CONFIG,{VERSION:'V3_6',BUILD:306});
+  t.box.AbortSignal=AbortSignal;t.box.fetch=async()=>Response.json({version:'V3_6',build:306});
+  await t.box.checkUpdate(true);assert.equal(t.get('#latestVersion').textContent,'V3_6');
   assert.equal(t.get('#checkUpdateBtn').disabled,false);assert.equal(t.get('#forceUpdateBtn').disabled,false);
   t.get('#jumpDialog').open=true;assert.ok(t.run('updateBusy()'));
 });
@@ -417,4 +417,59 @@ test('wallpaper button previews a full month regardless of week and active searc
   assert.ok(t.get('#wallpaperDialog').open);assert.equal(t.run('updateBusy()'),true);
   assert.equal(calls[0].month,'2026-12');assert.equal(calls[0].size,'1920x1200');assert.equal(calls[0].theme,'light');
   t.get('#wallpaperSize').value='1920x1080';t.get('#wallpaperSize').onchange();assert.equal(calls[1].size,'1920x1080');
+});
+
+function editorHarness(){
+  const t=appHarness();
+  Object.assign(t.box,{structuredClone,getMeta:async key=>t.meta.get(key),setupViewport:()=>{},renderSettings:()=>{}});
+  t.run("state.selected='2026-12-29'");
+  t.document.querySelectorAll=sel=>sel.includes('#editorFields textarea')?t.fields:[];
+  t.fields.push(Object.assign(t.get('#fDescription'),{id:'fDescription',type:'textarea'}));
+  return t;
+}
+test('event note is visible once between category and reminders; saved text and existing descriptions are preserved',async()=>{
+  const t=editorHarness();
+  const old={id:'evt',title:'交接',start_at:'2026-12-29T01:00:00Z',end_at:'2026-12-29T02:00:00Z',description:'\n第一行\n</textarea><img src=x>'};
+  await t.box.openEditor('events',old);
+  const html=t.get('#editorFields').innerHTML;
+  assert.ok(html.indexOf('id="fCategory"')<html.indexOf('for="fDescription">備註'));
+  assert.ok(html.indexOf('id="fDescription"')<html.indexOf('<label>提醒</label>'));
+  assert.equal(html.match(/id="fDescription"/g)?.length,1);
+  assert.doesNotMatch(html,/重複、地點與說明|<img src=x>|<details[^>]* open/);
+  assert.equal(t.get('#fDescription').value,old.description);
+  t.get('#fTitle').value=old.title;
+  t.box.setDateTime('fStart',old.start_at);t.box.setDateTime('fEnd',old.end_at);
+  t.get('#fDescription').value='新備註\n第二行 📌';
+  assert.equal(t.box.readEditor().description,'新備註\n第二行 📌');
+  t.get('#fDescription').value='';
+  assert.equal(t.box.readEditor().description,'');
+});
+test('event draft overrides the saved note; standalone notes retain their own content field',async()=>{
+  const t=editorHarness();
+  await t.box.openEditor('events');
+  t.get('#fDescription').value='未儲存\n第二行';
+  t.run('state.editing.dirty=true');
+  await t.box.persistDraft();
+  t.run('state.editing=null');t.get('#fDescription').value='';
+  await t.box.openEditor('events');
+  assert.equal(t.get('#fDescription').value,'未儲存\n第二行');
+  const note=editorHarness();await note.box.openEditor('notes');
+  assert.match(note.get('#editorFields').innerHTML,/id="fContent"/);
+  assert.doesNotMatch(note.get('#editorFields').innerHTML,/event-datetime|fDescription/);
+});
+test('start and end have separate compact desktop rows with accessible controls and no format badges',async()=>{
+  const t=editorHarness();await t.box.openEditor('events');
+  const html=t.get('#editorFields').innerHTML;
+  assert.doesNotMatch(html,/24 小時制/);
+  assert.equal(html.match(/class="dt24-block event-datetime"/g)?.length,2);
+  for(const p of ['fStart','fEnd']){
+    for(const field of ['Date','Hour','Minute'])assert.ok(html.includes('id="'+p+field+'"'));
+    for(const [part,count] of [['Hour',24],['Minute',60]]){
+      const select=html.split('id="'+p+part+'"')[1].split('</select>')[0];
+      assert.match(select,/aria-label=/);
+      assert.equal(select.match(/<option /g).length,count);
+    }
+  }
+  const css=read('style.css');
+  assert.match(css,/@media\(min-width:761px\) and \(min-height:521px\)\{\s*\.event-datetime\{[^}]*grid-template-columns:/);
 });

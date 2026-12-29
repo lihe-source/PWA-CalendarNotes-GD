@@ -345,6 +345,7 @@ kbd{font:inherit;font-size:.82rem;padding:4px 8px;border-radius:6px;background:v
 #editorFields .input-action{margin-top:0}
 #editorFields>input:first-of-type{font-weight:600}
 #fContent{min-height:165px}
+#fDescription{display:block;min-height:4.75rem;resize:vertical}
 .dialog-actions button{white-space:nowrap}
 .toast{width:max-content;max-height:28%;overflow:hidden;overflow-wrap:anywhere}
 @media(hover:hover){
@@ -356,6 +357,13 @@ kbd{font:inherit;font-size:.82rem;padding:4px 8px;border-radius:6px;background:v
 
 /* Horizontal workspaces */
 @media(min-width:761px) and (min-height:521px){
+  .event-datetime{grid-template-columns:3rem minmax(0,1fr) minmax(168px,.74fr);align-items:center;gap:12px;margin:6px 0;padding:6px 12px}
+  .event-datetime .dt24-title{grid-column:1;font-weight:600}
+  .event-datetime .dt24-date-field,.event-datetime.all-day .dt24-date-field{grid-column:2}
+  .event-datetime .dt24-time-row{grid-column:3;align-items:center;gap:4px}
+  .event-datetime .dt24-label{display:none}
+  .event-datetime :is(input,select),.event-datetime .dt24-colon{min-height:40px;height:2.625rem;padding-block:4px}
+  .event-datetime select{text-align:center}
   .calendar-main[data-mode=week] :is(.weekday-row,.week-number-col){display:none}
   .calendar-main[data-mode=week] .month-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(7,minmax(0,1fr))}
   .calendar-main[data-mode=week] .day-cell{flex-direction:row;align-items:center;padding:6px 12px;gap:8px}
