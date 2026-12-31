@@ -1,0 +1,497 @@
+/* 桌面工作區：index.html 只在寬 ≥761、高 ≥521 時載入本樣式。 */
+:root {
+  --surface-edge: color-mix(in srgb, var(--line) 76%, var(--panel));
+  --waiting: #f5bf7f;
+  --waiting-bg: color-mix(in srgb, var(--waiting) 11%, var(--panel));
+}
+:root[data-theme='light'] {
+  --waiting: #945210;
+}
+#appShell {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.app-header {
+  display: contents;
+}
+#appShell::before {
+  content: '';
+  grid-row: 1;
+  grid-column: 1/-1;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.brand,
+.header-actions,
+.bottom-nav {
+  grid-row: 1;
+  position: relative;
+  align-self: center;
+}
+.brand {
+  grid-column: 1;
+  padding: 12px 12px 12px var(--gutter);
+  gap: 13px;
+}
+.brand h1 {
+  letter-spacing: 0.035em;
+}
+.bottom-nav {
+  grid-column: 2;
+  gap: 5px;
+  align-items: center;
+}
+.nav-btn {
+  min-height: 42px;
+  padding-inline: 17px;
+  gap: 8px;
+}
+.nav-btn svg,
+.header-actions svg {
+  width: 19px;
+  height: 19px;
+}
+.nav-add {
+  margin-left: 9px;
+  order: 1;
+}
+.nav-profile,
+#headerVersion,
+#navName {
+  display: none;
+}
+@media (min-width: 1220px) {
+  #accountChip {
+    display: inline-flex;
+    margin: 0;
+    padding: 0;
+    background: none;
+    border: none;
+  }
+  #navAvatar {
+    font-size: 1rem;
+    font-weight: 600;
+    background: var(--soft);
+  }
+}
+.header-actions {
+  grid-column: 3;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-right: var(--gutter);
+}
+.header-actions button {
+  min-height: 42px;
+  white-space: nowrap;
+}
+body[data-view='calendar'] :is(#floatBtn, #wallpaperBtn) {
+  display: inline-flex;
+  padding: 8px 12px;
+  font-size: 0.915rem;
+  font-weight: 550;
+  background: transparent;
+}
+body[data-view='calendar'] :is(#floatBtn, #wallpaperBtn):hover,
+body[data-view='calendar'] #floatBtn[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--ink);
+  border-color: currentColor;
+}
+#syncBtn {
+  border-radius: 12px;
+  width: 42px;
+  min-width: 42px;
+}
+#main {
+  grid-column: 1/-1;
+}
+@media (max-width: 1130px) {
+  .nav-btn {
+    padding-inline: 12px;
+  }
+  .header-actions {
+    gap: 6px;
+  }
+  #wallpaperBtn span {
+    display: none;
+  }
+  .brand {
+    gap: 8px;
+  }
+}
+@media (max-width: 970px) {
+  #appShell {
+    grid-template-columns: minmax(152px, 1fr) auto auto;
+  }
+  .nav-btn {
+    font-size: 0.9rem;
+    padding: 8px 10px;
+  }
+  .bottom-nav {
+    gap: 2px;
+    padding-right: 14px;
+  }
+  .nav-btn:not(.nav-add) svg {
+    display: none;
+  }
+  .brand h1 {
+    font-size: 1rem;
+    white-space: nowrap;
+  }
+  .nav-add {
+    margin-left: 4px;
+  }
+}
+@media (max-width: 830px) {
+  .brand img {
+    display: none;
+  }
+  .nav-btn {
+    padding-inline: 8px;
+  }
+  .bottom-nav {
+    padding-right: 8px;
+  }
+}
+
+/* 同一列只容納放得下的控制項；先決定實際可用欄寬，再決定日期格顯示多少。 */
+.calendar-board {
+  container: calendar / inline-size;
+  --wk: 36px;
+}
+.calendar-command {
+  margin-bottom: 10px;
+}
+.calendar-command .calendar-tools {
+  margin: 0;
+}
+.month-controls {
+  gap: 3px;
+}
+.month-controls .icon-btn {
+  background: none;
+  border: none;
+  width: 38px;
+  min-width: 38px;
+}
+.month-controls .icon-btn:hover {
+  background: var(--soft);
+}
+#todayBtn {
+  min-height: 40px;
+  padding-inline: 16px;
+}
+.weekday-row {
+  font-size: 0.89rem;
+  padding: 9px 0 12px;
+}
+.week-number {
+  background: color-mix(in srgb, var(--panel) 50%, var(--bg));
+}
+.calendar-grid-shell {
+  background: var(--surface-edge);
+}
+.day-cell.weekend {
+  background: color-mix(in srgb, var(--weekend) 38%, var(--panel));
+}
+.day-cell:is(.selected, .in-range) {
+  background: var(--soft);
+}
+.day-cell.muted .day-num {
+  opacity: 0.8;
+}
+.day-num {
+  font-size: 1rem;
+}
+.event-dot {
+  padding: 0 5px;
+}
+.event-dot.pending {
+  background: var(--waiting-bg);
+  color: var(--waiting);
+  border-color: var(--waiting);
+}
+.chip-time {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  font-size: 0.78rem;
+}
+@container calendar (min-width: 790px) {
+  .calendar-command {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    justify-content: space-between;
+  }
+  .calendar-command .toolbar {
+    gap: 16px;
+    margin: 0;
+  }
+  .calendar-tools {
+    flex: 1;
+    justify-content: flex-end;
+    gap: 16px;
+  }
+  .calendar-search {
+    max-width: 300px;
+  }
+}
+@container calendar (max-width: 940px) {
+  .modes button {
+    padding-inline: 12px;
+  }
+  .calendar-main:not([data-mode='week']) .chip-time {
+    display: none;
+  }
+}
+@container calendar (max-width: 540px) {
+  .modes button {
+    padding-inline: 8px;
+  }
+  .calendar-search {
+    padding-left: 6px;
+    gap: 4px;
+  }
+  .calendar-legend {
+    font-size: 0.76rem;
+    gap: 9px;
+  }
+}
+@media (max-height: 660px) {
+  .brand {
+    padding-block: 6px;
+  }
+  #main {
+    padding-block: 12px;
+  }
+  .calendar-command {
+    margin-bottom: 3px;
+  }
+  .weekday-row {
+    padding-block: 6px;
+  }
+  .calendar-legend {
+    padding-top: 7px;
+  }
+}
+
+/* 當日區：時間和標題共用整欄。完成、開啟、刪除是三個獨立的按鈕。 */
+.calendar-day-panel {
+  padding: 0;
+  overflow: hidden;
+}
+.calendar-day-panel .panel-head {
+  padding: 19px 20px 17px;
+  border-bottom: 1px solid var(--line);
+}
+.panel-head h2 {
+  font-size: 1.24rem;
+}
+.panel-head .hint {
+  margin-top: 5px;
+  font-size: 0.875rem;
+}
+#addEventBtn {
+  border-radius: 12px;
+  min-width: 42px;
+  width: 42px;
+  min-height: 42px;
+}
+#dayEvents {
+  padding: 4px 14px 12px;
+  gap: 0;
+}
+.event-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.event-card:has(.event-actions) {
+  grid-template-columns: 38px minmax(0, 1fr) 38px;
+}
+.event-card + .event-card {
+  border-top: 1px solid var(--rule);
+}
+.event-card:hover {
+  background: color-mix(in srgb, var(--panel2) 55%, transparent);
+  border-radius: 10px;
+}
+.event-card .list-item {
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border: 0;
+  background: transparent;
+  gap: 4px;
+  padding: 16px 6px 17px;
+  border-radius: 8px;
+}
+.event-card:has(.event-actions) .list-item {
+  grid-column: 2;
+}
+.event-card .grow {
+  flex: 0 0 auto;
+}
+.event-time {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 0.87rem;
+  font-weight: 600;
+}
+.event-time small {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+  font-weight: 500;
+}
+.event-time small::before {
+  content: '–';
+  padding-right: 4px;
+}
+.event-time .item-icons {
+  display: flex;
+  margin: 0 0 0 5px;
+}
+.event-time .item-icons:empty {
+  display: none;
+}
+.event-badge {
+  display: inline-flex;
+  color: var(--waiting);
+  background: var(--waiting-bg);
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 0.78rem;
+  margin: 0 2px 0 4px;
+}
+.event-card .item-title {
+  font-size: 1.025rem;
+  line-height: 1.55;
+}
+.event-card :is(.item-title, .snippet, .item-meta) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.event-card .item-meta {
+  font-size: 0.86rem;
+  margin-top: 4px;
+  -webkit-line-clamp: 1;
+}
+.event-card .snippet {
+  margin-top: 4px;
+  font-size: 0.925rem;
+}
+.event-card .event-done {
+  opacity: 1;
+}
+.event-card:has(.event-actions) .done-mark {
+  display: none;
+}
+body[data-view='calendar']:has(#floatPanel:not([hidden])) #toTopBtn {
+  display: none;
+}
+.event-actions {
+  display: contents;
+}
+.event-actions button {
+  grid-row: 1;
+  padding: 0;
+  margin-top: 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  width: 38px;
+  min-height: 38px;
+  border-radius: 10px;
+}
+.event-actions svg {
+  width: 19px;
+  height: 19px;
+}
+.event-actions [data-event-action='toggle'] {
+  grid-column: 1;
+  color: var(--ink);
+}
+.event-actions [data-event-action='toggle'] svg {
+  width: 21px;
+  height: 21px;
+}
+.event-actions [aria-pressed='true'] {
+  color: var(--muted);
+}
+.event-actions [data-event-action='delete'] {
+  grid-column: 3;
+}
+.event-actions [data-event-action='delete']:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.event-actions [data-event-action='toggle']:is(:hover, :focus-visible) {
+  background: var(--soft);
+}
+.agenda-group {
+  gap: 0;
+}
+.agenda-group h3 {
+  margin: 0;
+}
+.agenda-group h3,
+.result-row .go-date {
+  border-bottom: 1px solid var(--line);
+}
+#dayEvents .empty-state {
+  padding: clamp(30px, 12vh, 132px) 12px;
+  gap: 16px;
+}
+@media (max-width: 1080px) {
+  .calendar-day-panel .panel-head {
+    padding: 14px;
+  }
+  #dayEvents {
+    padding-inline: 6px;
+  }
+  .panel-head h2 {
+    font-size: 1.1rem;
+  }
+  .event-card .list-item {
+    padding-inline: 3px;
+  }
+}
+@media (pointer: coarse) {
+  .event-card:has(.event-actions) {
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+  }
+  .event-actions button {
+    width: 44px;
+    min-height: 44px;
+  }
+}
+#notesView .notes-grid:not(.rows) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 18px;
+}
+.notes-grid:not(.rows) .note-card {
+  padding: 19px 19px 10px;
+}
+#settingsView .settings-grid {
+  gap: 20px;
+}
+#editorFields > label {
+  margin-top: 16px;
+  font-weight: 550;
+  color: var(--text);
+}
+#editorFields > label:first-child {
+  margin-top: 8px;
+}
+#editorFields .check-row {
+  gap: 10px;
+}
+#editorFields .check-row label:has(:checked) {
+  background: var(--soft);
+  border-color: var(--ink);
+}

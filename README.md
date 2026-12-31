@@ -1,4 +1,15 @@
-# 行事曆・備註 V3_9
+# 行事曆・備註 V3.9.1（PWA）
+
+本版沿用 V3.9 的網頁架構。升級前請看 [UPDATE_V3_9_1.txt](UPDATE_V3_9_1.txt)，尤其是從 Windows 版轉回 PWA 時，請先處理尚未同步的資料。
+
+- 電腦版頂部導覽、依可用寬度分欄；一般筆電的代辦與行程共用右側，寬螢幕可同時閱讀。
+- 行事曆按 **Q** 開始輸入，**Enter** 儲存，**Shift + Enter** 換行。儲存後「編輯排程」直接打開剛才的項目。
+- 點斜箭頭可切換獨立置頂視窗（限瀏覽器支援）。切換或縮小仍保留草稿與提醒。
+- 分開 **desktop.css**（桌面）、**floating.css**（小窗）、**style.css**（共用及手機）。`app.js` 管理頁面及資料流；`floating.js` 管理小窗與快速記錄。
+- 設定 → 版本更新：目前版本、最新版本、手動檢查與啟動自動更新。沒有 EXE，不會縮到系統匣。
+
+## 歷史版本
+
 
 > 代辦小窗右上角按「−」縮成日期與未完成筆數摘要，按「＋」或點摘要可展開，保留輸入及提醒。由 V3_8 升級請看 `UPDATE_V3_9.txt`。
 
@@ -20,7 +31,7 @@
 >
 > V3_0：介面對比與可讀性、草稿與焦點修正、PWA 自動更新強化、安裝圖示與通知徽章、後端寫入量降低、頁面內容安全政策（CSP）。逐項內容與部署步驟請看 `UPDATE_V3_0.txt`；先前版本的重點保留在 `CHANGELOG.md`。
 
-版號規則：`VX_Y`（例如 V3_0 → V3_1 … V3_9 → V4_0）。`config.js` 的 `VERSION` 使用此格式，`BUILD` 每次進版加 1。
+版本可用 VX_Y 或 VX_Y_Z，BUILD 數字必須遞增。本版 V3_9_1 為 401；下次請使用大於 401 的數字。
 
 V2.2.0 針對電腦版反覆出現「重新授權」修正登入判斷：有效權杖不再顯示重新授權按鈕；短效權杖到期時，程式會使用瀏覽器現有的 Google 工作階段，以 `prompt: none` 在背景取得新權杖並繼續同步。Worker 長效會話仍是主要機制，若會話失效也會先嘗試無提示恢復。
 
@@ -31,7 +42,7 @@ V2.2.0 針對電腦版反覆出現「重新授權」修正登入判斷：有效�
 
 ## 先看這裡
 
-- **已在使用 V3_4、且後端正常的使用者：** 本次只更新 GitHub Pages 前端。由尚未完成原版後端部署的舊環境升級，才需另依舊版文件處理 D1 和 Worker。
+- **已在使用 V3_9、且後端正常的使用者：** 本次只更新 GitHub Pages 前端。由尚未完成原版後端部署的舊環境升級，才需另依舊版文件處理 D1 和 Worker。
 - 已保留附件內的 API 位址、Google Client ID、VAPID 公鑰、D1 資料庫 ID 與 Worker 名稱。
 - 私鑰與 OAuth Client Secret 不在 ZIP 內，也不應上傳 GitHub。
 - 部署用程式皆在同一層；另保留原版選用的 `.github/workflows`。ZIP 的最外層資料夾與 ZIP 名稱相同；請將部署檔案上傳到原 GitHub 儲存庫根目錄。
@@ -40,7 +51,7 @@ V2.2.0 針對電腦版反覆出現「重新授權」修正登入判斷：有效�
 ## 這版內容
 
 1. 全新深／淺色介面與月曆＋備註勾選 icon。保留原有 10 款配色，新增薄荷青預設色。
-2. 手機以頁首、內容、底部導覽分配高度。導覽列貼底，安全區只計算一次；月曆固定，當日事項獨立捲動。平板與桌機採側邊導覽與雙欄月曆。
+2. 手機以頁首、內容、底部導覽分配高度。導覽列貼底，安全區只計算一次；月曆固定，當日事項獨立捲動。電腦版採頂部導覽，月曆、當日清單與代辦依可用空間分欄。
 3. 新增／編輯行程的日期、時、分清楚分列；固定關閉／儲存操作。時分使用 00–23／00–59。iOS 鍵盤出現時以可見視窗調整編輯器高度。
 4. 備註提供全文搜尋、全部／未完成／已完成／置頂篩選、一鍵標記完成。分類提供搜尋輸入與新增按鈕，「設定 → 偏好設定」可管理分類。
 5. 開啟後先呈現本機內容，背景恢復連線。Worker 會驗證保存的應用程式會話並更新 Google 權杖，完成首次授權後再次開啟不需要再按登入；短效權杖到期也會先使用現有 Google 工作階段無提示更新。
@@ -71,7 +82,7 @@ V2.2.0 針對電腦版反覆出現「重新授權」修正登入判斷：有效�
 
 | 範圍 | 檔案 |
 | --- | --- |
-| GitHub Pages 必需 | index.html、style.css、config.js、theme-init.js、app.js、api.js、db.js、auth.js、recurrence.js、google-drive.js、push.js、holidays.js、service-worker.js、manifest.json、version.json、icon-192.png、icon-512.png、icon-maskable-512.png、badge-96.png、apple-touch-icon.png、.nojekyll |
+| GitHub Pages 必需 | index.html、style.css、desktop.css、floating.css、planner-ui.js、wallpaper.js、floating.js、config.js、theme-init.js、app.js、api.js、db.js、auth.js、recurrence.js、google-drive.js、push.js、holidays.js、service-worker.js、manifest.json、version.json、icon-192.png、icon-512.png、icon-maskable-512.png、badge-96.png、apple-touch-icon.png、.nojekyll |
 | Worker | worker.js、server-auth.js、recurrence.js、wrangler.jsonc、package.json、package-lock.json |
 | D1 | schema.sql（全新資料庫）、migrate_v2_0_0.sql（現有 V1.5+ 升級）、migrate_v1_5_0.sql（僅更舊資料庫需要） |
 | 發布與設定 | release.mjs、generate-auth-key.mjs、generate-vapid.mjs |
@@ -79,7 +90,7 @@ V2.2.0 針對電腦版反覆出現「重新授權」修正登入判斷：有效�
 
 ## 修改程式後再發布
 
-1. 在 config.js 提升 VERSION（VX_Y 格式）與 BUILD（例如 V3_1、301）。
+1. 在 config.js 提升 VERSION 與 BUILD（例如 V3_9_2、402）。
 2. 執行 `npm run release`，重建資產校驗資訊並同步套件與 Service Worker 版本。
 3. 後端有改動時重新 `npm run deploy`。
 4. 一次提交全部前端變更；避免只更新 version.json。

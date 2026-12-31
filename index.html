@@ -1,161 +1,669 @@
 <!doctype html>
 <html lang="zh-Hant" data-theme="dark">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https:; connect-src 'self' https://*.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
-<meta name="theme-color" content="#111a24"><meta name="description" content="行事曆、備註、共享與提醒。離線編輯，自動同步。">
-<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="行事曆備註">
-<title>行事曆・備註</title>
-<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="stylesheet" href="style.css">
-<script src="theme-init.js"></script>
-</head>
-<body data-view="calendar">
-<svg class="svg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
-<symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v5m10-5v5M3 11h18M7 15h2m3 0h2m3 0h1M7 18h2m3 0h2"/></symbol>
-<symbol id="i-note" viewBox="0 0 24 24"><path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V10zM14 3v7h7M7 14h9m-9 4h6"/></symbol>
-<symbol id="i-settings" viewBox="0 0 24 24"><path d="m9 3-1 3-3 1-2 4 2 3v4l4 3 3-1 3 1 4-3v-4l2-3-2-4-3-1-1-3z"/><circle cx="12" cy="12" r="3"/></symbol>
-<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-<symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3"/></symbol>
-<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
-<symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M9 21h6"/></symbol>
-<symbol id="i-clip" viewBox="0 0 24 24"><path d="m9 14 7-7a3 3 0 0 1 4 4L10 21a5 5 0 0 1-7-7L14 3m1 7-8 8"/></symbol>
-<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
-<symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
-<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6 18a5 5 0 0 1-1-10 7 7 0 0 1 13-1 5.5 5.5 0 0 1 0 11z"/></symbol>
-<symbol id="i-pin" viewBox="0 0 24 24"><path d="m9 3 9 9-3 1-3 5-3-3-6-1 5-4zM9 15l-6 6"/></symbol>
-<symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
-<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-<symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/></symbol>
-<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
-<symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
-<symbol id="i-back" viewBox="0 0 24 24"><path d="m9 4-5 5 5 5M4 9h10a6 6 0 1 1 0 12h-2"/></symbol>
-<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
-<symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
-</defs></svg>
-<div id="appShell">
-<header class="app-header"><div class="brand"><img src="icon-192.png" alt="" width="40" height="40"><div><h1>行事曆・備註</h1><button id="statusBtn" class="status-link" title="查看同步狀態"><span id="statusLine">本機資料載入中…</span></button></div></div><div class="header-actions"><button id="floatBtn" type="button" aria-pressed="false" title="開關代辦懸浮小窗"><svg aria-hidden="true"><use href="#i-list"/></svg>代辦小窗</button><button id="wallpaperBtn" type="button" aria-haspopup="dialog" title="匯出完整月份的 PNG 桌布"><svg><use href="#i-camera"/></svg>月曆截圖</button><span id="headerVersion" class="version"></span><button id="syncBtn" class="icon-btn" aria-label="同步" title="立即同步"><svg><use href="#i-sync"/></svg></button></div></header>
-<nav class="bottom-nav" aria-label="主要導覽">
-<button data-view="calendar" class="nav-btn active" aria-current="page"><svg><use href="#i-calendar"/></svg><span>行事曆</span></button>
-<button data-view="notes" class="nav-btn"><svg><use href="#i-note"/></svg><span>備註</span></button>
-<button id="quickAddBtn" class="nav-btn nav-add"><svg><use href="#i-plus"/></svg><span>新增</span></button>
-<button data-view="settings" class="nav-btn"><svg><use href="#i-settings"/></svg><span>設定</span></button>
-<div class="nav-profile"><span id="navAvatar">R</span><span id="navName">本機模式</span></div>
-</nav>
-<main id="main">
-<section id="calendarView" class="view active" aria-label="行事曆">
-<div class="calendar-main"><div class="calendar-board">
-<div class="toolbar">
-  <h2><button id="jumpBtn" aria-haspopup="dialog" title="快速切換年月"><span id="monthLabel"></span><svg><use href="#i-down"/></svg></button></h2>
-  <div class="month-controls">
-    <button id="prevMonthBtn" class="icon-btn prev" aria-label="上個月"><svg><use href="#i-arrow"/></svg></button>
-    <button id="todayBtn" class="secondary">今天</button>
-    <button id="nextMonthBtn" class="icon-btn" aria-label="下個月"><svg><use href="#i-arrow"/></svg></button>
-  </div>
-</div>
-<div class="calendar-tools">
-  <div class="segments modes" role="group" aria-label="行事曆檢視">
-    <button data-mode="month" aria-pressed="true">月曆</button><button data-mode="week" aria-pressed="false">單週</button><button id="agendaMode" data-mode="agenda" aria-pressed="false">14 天</button>
-  </div>
-  <div class="search-wrap calendar-search"><svg><use href="#i-search"/></svg><input id="eventSearch" type="search" placeholder="搜尋行程" enterkeyhint="search" aria-label="搜尋所有行程" autocomplete="off"><button id="clearEvents" class="clear-search" aria-label="清除行程搜尋" hidden><svg><use href="#i-close"/></svg></button></div>
-</div>
-<div class="weekday-row"><span>WK</span><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
-<div class="calendar-grid-shell"><div id="weekNumbers" class="week-number-col"></div><div id="monthGrid" class="month-grid" role="group" aria-label="選取日期，可使用方向鍵"></div></div>
-<div class="calendar-legend"><span><i class="legend-today"></i>今天</span><span><i class="legend-selected"></i>已選取</span><span id="holidayHint">假日以綠色標示</span></div>
-</div><aside class="calendar-day-panel panel"><div class="panel-head"><div aria-live="polite" aria-atomic="true"><h2 id="selectedDateLabel"></h2><p id="daySummary" class="hint">當日事項</p></div><button id="addEventBtn" class="icon-btn primary" aria-label="新增行程"><svg><use href="#i-plus"/></svg></button></div><div id="dayEvents" class="list" tabindex="0" role="region" aria-label="當日行程列表，可捲動"></div></aside></div>
-</section>
-<section id="notesView" class="view" aria-label="備註">
-  <div class="page-head"><div><h2>備註</h2><p id="notesSummary" class="hint" role="status"></p></div>
-    <div class="head-actions"><button id="noteLayout" type="button" class="icon-btn" aria-label="切換為清單"><svg><use href="#i-list"/></svg></button>
-    <button id="addNoteBtn" class="primary"><svg><use href="#i-plus"/></svg>新增備註</button></div>
-  </div>
-  <div class="note-controls">
-    <div class="search-wrap"><svg><use href="#i-search"/></svg><input id="noteSearch" type="search" placeholder="搜尋標題、內容、標籤" enterkeyhint="search" aria-label="搜尋備註"><button id="clearNotes" class="clear-search" aria-label="清除備註搜尋" hidden><svg><use href="#i-close"/></svg></button></div>
-    <div class="notes-tools">
-      <select id="noteCategory" aria-label="備註分類"><option value="">所有分類</option></select>
-      <select id="noteSort" aria-label="備註排序"><option value="recent">最近更新</option><option value="oldest">最早更新</option><option value="title">依標題</option></select>
-      <button id="resetNotes" class="icon-btn" aria-label="重設備註篩選" title="重設搜尋與篩選"><svg><use href="#i-back"/></svg></button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https:; connect-src 'self' https://*.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
+    <meta name="theme-color" content="#111a24" />
+    <meta name="description" content="行事曆、備註、共享與提醒。離線編輯，自動同步。" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="行事曆備註" />
+    <title>行事曆・備註</title>
+    <link rel="manifest" href="manifest.json" />
+    <link rel="icon" href="icon-192.png" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="desktop.css" media="(min-width:761px) and (min-height:521px)" />
+    <link rel="stylesheet" href="floating.css" />
+    <script src="theme-init.js"></script>
+  </head>
+  <body data-view="calendar">
+    <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <symbol id="i-calendar" viewBox="0 0 24 24">
+          <rect x="3" y="5" width="18" height="16" rx="3" />
+          <path d="M7 3v5m10-5v5M3 11h18M7 15h2m3 0h2m3 0h1M7 18h2m3 0h2" />
+        </symbol>
+        <symbol id="i-note" viewBox="0 0 24 24">
+          <path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V10zM14 3v7h7M7 14h9m-9 4h6" />
+        </symbol>
+        <symbol id="i-settings" viewBox="0 0 24 24">
+          <path d="m9 3-1 3-3 1-2 4 2 3v4l4 3 3-1 3 1 4-3v-4l2-3-2-4-3-1-1-3z" />
+          <circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+        <symbol id="i-sync" viewBox="0 0 24 24">
+          <path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24">
+          <circle cx="10.5" cy="10.5" r="6.5" />
+          <path d="m16 16 5 5" />
+        </symbol>
+        <symbol id="i-bell" viewBox="0 0 24 24">
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M9 21h6" />
+        </symbol>
+        <symbol id="i-clip" viewBox="0 0 24 24">
+          <path d="m9 14 7-7a3 3 0 0 1 4 4L10 21a5 5 0 0 1-7-7L14 3m1 7-8 8" />
+        </symbol>
+        <symbol id="i-checked" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="m8 12 3 3 5-6" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+        <symbol id="i-cloud" viewBox="0 0 24 24">
+          <path d="M6 18a5 5 0 0 1-1-10 7 7 0 0 1 13-1 5.5 5.5 0 0 1 0 11z" />
+        </symbol>
+        <symbol id="i-pin" viewBox="0 0 24 24"><path d="m9 3 9 9-3 1-3 5-3-3-6-1 5-4zM9 15l-6 6" /></symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
+        <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+        <symbol id="i-list" viewBox="0 0 24 24">
+          <path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5" />
+        </symbol>
+        <symbol id="i-grid" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </symbol>
+        <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /></symbol>
+        <symbol id="i-back" viewBox="0 0 24 24"><path d="m9 4-5 5 5 5M4 9h10a6 6 0 1 1 0 12h-2" /></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24">
+          <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" />
+        </symbol>
+        <symbol id="i-camera" viewBox="0 0 24 24">
+          <path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" />
+          <circle cx="12" cy="13" r="4" />
+        </symbol>
+      </defs>
+    </svg>
+    <div id="appShell">
+      <header class="app-header">
+        <div class="brand">
+          <img src="icon-192.png" alt="" width="40" height="40" />
+          <div>
+            <h1>行事曆・備註</h1>
+            <button id="statusBtn" class="status-link" title="查看同步狀態">
+              <span id="statusLine">本機資料載入中…</span>
+            </button>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button
+            id="floatBtn"
+            type="button"
+            aria-pressed="false"
+            aria-keyshortcuts="Q"
+            title="開關代辦小窗（Q 快速輸入）"
+          >
+            <svg aria-hidden="true"><use href="#i-list" /></svg>
+            代辦小窗
+          </button>
+          <button
+            id="wallpaperBtn"
+            type="button"
+            aria-label="月曆截圖"
+            aria-haspopup="dialog"
+            title="匯出完整月份的 PNG 桌布"
+          >
+            <svg><use href="#i-camera" /></svg>
+            <span>月曆截圖</span>
+          </button>
+          <span id="headerVersion" class="version"></span>
+          <button id="accountChip" type="button" hidden class="nav-profile" aria-label="帳號與同步">
+            <span id="navAvatar"></span>
+            <span id="navName"></span>
+          </button>
+          <button id="syncBtn" class="icon-btn" aria-label="同步" title="立即同步">
+            <svg><use href="#i-sync" /></svg>
+          </button>
+        </div>
+      </header>
+      <nav class="bottom-nav" aria-label="主要導覽">
+        <button data-view="calendar" class="nav-btn active" aria-current="page">
+          <svg><use href="#i-calendar" /></svg>
+          <span>行事曆</span>
+        </button>
+        <button data-view="notes" class="nav-btn">
+          <svg><use href="#i-note" /></svg>
+          <span>備註</span>
+        </button>
+        <button id="quickAddBtn" class="nav-btn nav-add">
+          <svg><use href="#i-plus" /></svg>
+          <span>新增</span>
+        </button>
+        <button data-view="settings" class="nav-btn">
+          <svg><use href="#i-settings" /></svg>
+          <span>設定</span>
+        </button>
+      </nav>
+      <main id="main">
+        <section id="calendarView" class="view active" aria-label="行事曆">
+          <div class="calendar-main">
+            <div class="calendar-board">
+              <div class="calendar-command">
+                <div class="toolbar">
+                  <h2>
+                    <button id="jumpBtn" aria-haspopup="dialog" title="快速切換年月">
+                      <span id="monthLabel"></span>
+                      <svg><use href="#i-down" /></svg>
+                    </button>
+                  </h2>
+                  <div class="month-controls">
+                    <button id="prevMonthBtn" class="icon-btn prev" aria-label="上個月">
+                      <svg><use href="#i-arrow" /></svg>
+                    </button>
+                    <button id="todayBtn" class="secondary">今天</button>
+                    <button id="nextMonthBtn" class="icon-btn" aria-label="下個月">
+                      <svg><use href="#i-arrow" /></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="calendar-tools">
+                  <div class="segments modes" role="group" aria-label="行事曆檢視">
+                    <button data-mode="month" aria-pressed="true">月曆</button>
+                    <button data-mode="week" aria-pressed="false">單週</button>
+                    <button id="agendaMode" data-mode="agenda" aria-pressed="false">14 天</button>
+                  </div>
+                  <div class="search-wrap calendar-search">
+                    <svg><use href="#i-search" /></svg>
+                    <input
+                      id="eventSearch"
+                      type="search"
+                      placeholder="搜尋行程"
+                      enterkeyhint="search"
+                      aria-label="搜尋所有行程"
+                      autocomplete="off"
+                    />
+                    <button id="clearEvents" class="clear-search" aria-label="清除行程搜尋" hidden>
+                      <svg><use href="#i-close" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="weekday-row">
+                <span>週</span>
+                <span>日</span>
+                <span>一</span>
+                <span>二</span>
+                <span>三</span>
+                <span>四</span>
+                <span>五</span>
+                <span>六</span>
+              </div>
+              <div class="calendar-grid-shell">
+                <div id="weekNumbers" class="week-number-col"></div>
+                <div id="monthGrid" class="month-grid" role="group" aria-label="選取日期，可使用方向鍵"></div>
+              </div>
+              <div class="calendar-legend">
+                <span>
+                  <i class="legend-today"></i>
+                  今天
+                </span>
+                <span>
+                  <i class="legend-selected"></i>
+                  已選取
+                </span>
+                <span id="holidayHint">假日以綠色標示</span>
+              </div>
+            </div>
+            <aside class="calendar-day-panel panel">
+              <div class="panel-head">
+                <div aria-live="polite" aria-atomic="true">
+                  <h2 id="selectedDateLabel"></h2>
+                  <p id="daySummary" class="hint">當日事項</p>
+                </div>
+                <button id="addEventBtn" class="icon-btn primary" aria-label="新增行程">
+                  <svg><use href="#i-plus" /></svg>
+                </button>
+              </div>
+              <div
+                id="dayEvents"
+                class="list"
+                tabindex="0"
+                role="region"
+                aria-label="當日行程列表，可捲動"
+              ></div>
+            </aside>
+            <aside id="floatPanel" hidden aria-labelledby="floatDate">
+              <div class="float-head">
+                <div class="float-caption">
+                  <h2 id="floatDate"></h2>
+                  <span id="floatMiniCount" aria-live="polite"></span>
+                </div>
+                <button
+                  type="button"
+                  hidden
+                  id="floatPop"
+                  title="開啟獨立置頂視窗"
+                  aria-label="開啟獨立置頂視窗"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="3" />
+                    <path d="M8 9h8v6M16 9l-8 7" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  id="floatFold"
+                  aria-label="縮小代辦小窗"
+                  title="縮小代辦小窗"
+                  aria-expanded="true"
+                  aria-controls="floatSummary floatRows floatCompose"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 12h14" />
+                    <path class="float-expand-line" d="M12 5v14" />
+                  </svg>
+                </button>
+                <button type="button" id="floatClose" aria-label="關閉代辦小窗" title="關閉代辦小窗">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                </button>
+              </div>
+              <div class="float-section" id="floatSummary">
+                <span id="floatCount"></span>
+                <button type="button" id="floatFilter" aria-pressed="false" aria-controls="floatRows">
+                  只看未完成
+                </button>
+              </div>
+              <div id="floatRows" tabindex="0" aria-label="今日紀錄，點選項目可編輯排程"></div>
+              <div class="float-compose" id="floatCompose">
+                <div class="float-section">
+                  <label for="floatInput">新增代辦</label>
+                  <span>Enter 儲存 · Shift + Enter 換行</span>
+                </div>
+                <textarea
+                  id="floatInput"
+                  rows="3"
+                  placeholder="輸入或貼上代辦事項…"
+                  aria-describedby="floatStatus"
+                ></textarea>
+                <div class="float-tools">
+                  <label for="floatDelay">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 9a6 6 0 1 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20h4" />
+                    </svg>
+                    提醒
+                  </label>
+                  <select id="floatDelay">
+                    <option value="none">不指定</option>
+                    <option value="10">10 分鐘後</option>
+                    <option value="30" selected>30 分鐘後</option>
+                    <option value="60">1 小時後</option>
+                    <option value="custom">今天指定時間</option>
+                  </select>
+                  <input hidden id="floatClock" type="time" aria-label="指定今天的提醒時間" />
+                </div>
+                <div class="float-send">
+                  <div class="float-feedback">
+                    <p id="floatStatus" role="status" aria-live="polite"></p>
+                    <button type="button" hidden id="floatSchedule">編輯排程 →</button>
+                  </div>
+                  <button
+                    type="button"
+                    class="primary"
+                    id="floatSave"
+                    title="儲存至行事曆 (Enter)"
+                    aria-keyshortcuts="Enter"
+                  >
+                    儲存
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v10H5m5-5-5 5 5 5" /></svg>
+                  </button>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </section>
+        <section id="notesView" class="view" aria-label="備註">
+          <div class="page-head">
+            <div>
+              <h2>備註</h2>
+              <p id="notesSummary" class="hint" role="status"></p>
+            </div>
+            <div class="head-actions">
+              <button id="noteLayout" type="button" class="icon-btn" aria-label="切換為清單">
+                <svg><use href="#i-list" /></svg>
+              </button>
+              <button id="addNoteBtn" class="primary">
+                <svg><use href="#i-plus" /></svg>
+                新增備註
+              </button>
+            </div>
+          </div>
+          <div class="note-controls">
+            <div class="search-wrap">
+              <svg><use href="#i-search" /></svg>
+              <input
+                id="noteSearch"
+                type="search"
+                placeholder="搜尋標題、內容、標籤"
+                enterkeyhint="search"
+                aria-label="搜尋備註"
+              />
+              <button id="clearNotes" class="clear-search" aria-label="清除備註搜尋" hidden>
+                <svg><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <div class="notes-tools">
+              <select id="noteCategory" aria-label="備註分類">
+                <option value="">所有分類</option>
+              </select>
+              <select id="noteSort" aria-label="備註排序">
+                <option value="recent">最近更新</option>
+                <option value="oldest">最早更新</option>
+                <option value="title">依標題</option>
+              </select>
+              <button id="resetNotes" class="icon-btn" aria-label="重設備註篩選" title="重設搜尋與篩選">
+                <svg><use href="#i-back" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="segments filter-row" role="group" aria-label="備註篩選">
+            <button class="filter" data-filter="all">全部</button>
+            <button class="filter" data-filter="open">未完成</button>
+            <button class="filter" data-filter="completed">已完成</button>
+            <button class="filter" data-filter="pinned">置頂</button>
+          </div>
+          <div id="notesList" class="notes-grid" tabindex="0" role="region" aria-label="備註列表，可捲動"></div>
+        </section>
+        <section id="settingsView" class="view" aria-label="設定">
+          <div class="page-head"><h2>設定</h2></div>
+          <div class="segments settings-tools" role="group" aria-label="設定分類">
+            <button data-settings="account" aria-pressed="true">帳號與同步</button>
+            <button data-settings="personal" aria-pressed="false">偏好設定</button>
+            <button data-settings="version" aria-pressed="false">版本更新</button>
+          </div>
+          <div class="settings-grid" id="settingsList" tabindex="0" role="region" aria-label="設定內容">
+            <div class="panel" data-section="account">
+              <h3>Google 帳號</h3>
+              <div id="googleIdentityCard" class="google-identity hidden">
+                <span id="googleAvatarFallback" class="avatar">G</span>
+                <img id="googleAvatar" class="avatar hidden" alt="" />
+                <div class="identity-text">
+                  <strong id="googleIdentityName"></strong>
+                  <span id="googleIdentityEmail" class="hint"></span>
+                </div>
+                <span id="googleIdentityBadge" class="badge"></span>
+              </div>
+              <p id="googleStatus" class="hint">尚未登入；可以先使用本機功能。</p>
+              <p id="autoLoginStatus" class="hint">正在檢查自動登入設定…</p>
+              <div class="button-row">
+                <button id="googleLoginBtn" class="primary">登入 Google</button>
+                <button id="googleLogoutBtn" class="secondary hidden">登出</button>
+              </div>
+            </div>
+            <div class="panel" data-section="account">
+              <h3>共享工作區</h3>
+              <div id="workspaceStatus" class="hint">登入後即可加入共享工作區。</div>
+              <details>
+                <summary>成員</summary>
+                <div id="workspaceMembers"></div>
+              </details>
+              <label for="driveFolderInput">Google Drive 共用資料夾</label>
+              <input id="driveFolderInput" placeholder="貼上共用資料夾連結" />
+              <button id="verifyDriveBtn" class="secondary full">加入／測試連線</button>
+              <p id="driveStatus" class="hint"></p>
+            </div>
+            <div class="panel" data-section="account">
+              <h3>同步與備份</h3>
+              <div class="kv">
+                <span>最後同步</span>
+                <strong id="lastSync">—</strong>
+              </div>
+              <div class="kv">
+                <span>待同步項目</span>
+                <strong id="queueCount">0</strong>
+              </div>
+              <div id="queueErrors" class="hint"></div>
+              <div class="button-row">
+                <button id="backupBtn" class="primary">立即備份</button>
+                <button id="restoreBtn" class="secondary">還原備份</button>
+                <button id="exportBtn" class="secondary">匯出本機備份</button>
+                <button id="importBtn" class="secondary">匯入備份</button>
+                <button id="guestImportBtn" class="secondary">匯入本機模式內容</button>
+                <button id="recoverBtn" class="secondary">復原上次還原</button>
+              </div>
+              <input id="importFile" type="file" accept=".json,application/json" class="hidden" />
+              <p id="backupStatus" class="hint">備份保存行程、備註與附件連結；附件檔案保留在 Drive。</p>
+            </div>
+            <div class="panel" data-section="personal" hidden>
+              <h3>通知提醒</h3>
+              <p id="pushStatus" class="hint"></p>
+              <div class="button-row">
+                <button id="enablePushBtn" class="primary">啟用通知</button>
+                <button id="testPushBtn" class="secondary">測試通知</button>
+              </div>
+              <details>
+                <summary>通知狀態</summary>
+                <div id="pushDiagnostics" class="hint">啟用後可查看本裝置訂閱與伺服器狀態。</div>
+                <button id="refreshPushBtn" class="secondary full">重新檢查</button>
+              </details>
+            </div>
+            <div class="panel" data-section="personal" hidden>
+              <h3>外觀</h3>
+              <div class="theme-switch">
+                <button class="secondary theme-option" data-theme-choice="dark">深色</button>
+                <button class="secondary theme-option" data-theme-choice="light">淺色</button>
+              </div>
+              <label for="uiStyleSelect">主題配色</label>
+              <select id="uiStyleSelect">
+                <option value="mint">薄荷青</option>
+                <option value="cartoon-lime">黃綠草地</option>
+                <option value="cartoon-sky">天空藍</option>
+                <option value="cartoon-peach">蜜桃橘</option>
+                <option value="cartoon-lavender">薰衣草紫</option>
+                <option value="cartoon-berry">莓果粉</option>
+                <option value="cartoon-mint">薄荷汽水</option>
+                <option value="cartoon-lemon">檸檬奶油</option>
+                <option value="cartoon-coral">珊瑚夕陽</option>
+                <option value="cartoon-cocoa">焦糖可可</option>
+                <option value="cartoon-night">星空靛藍</option>
+              </select>
+            </div>
+            <div class="panel" data-section="personal" hidden>
+              <h3>分類管理</h3>
+              <div id="categoryList" class="category-list"></div>
+              <div class="input-action">
+                <input id="newCategory" maxlength="40" placeholder="新增分類" aria-label="新分類名稱" />
+                <button id="addCategoryBtn" class="secondary" aria-label="新增分類">＋</button>
+              </div>
+              <p class="hint">分類選單會同步套用到新增行程與備註；刪除選單項目不會刪除既有記錄。</p>
+            </div>
+            <div class="panel" data-section="version" hidden>
+              <h3>版本更新</h3>
+              <div class="kv">
+                <span>目前版本</span>
+                <strong id="currentVersion"></strong>
+              </div>
+              <div class="kv">
+                <span>最新版本</span>
+                <strong id="latestVersion">檢查中…</strong>
+              </div>
+              <div class="button-row">
+                <button id="checkUpdateBtn" class="primary">檢查更新</button>
+                <button id="forceUpdateBtn" class="secondary">重新下載程式</button>
+              </div>
+              <p id="updateStatus" class="hint">啟動時自動檢查；新版本準備完成後自動更新。</p>
+              <p id="releaseNotes" class="hint"></p>
+            </div>
+            <div class="panel" data-section="personal" hidden>
+              <h3>時間與資料</h3>
+              <label for="timezoneInput">工作區時區</label>
+              <input id="timezoneInput" value="Asia/Taipei" />
+              <p class="hint">行程顯示、時間輸入與重複提醒使用同一時區。所有時間採 24 小時制。</p>
+              <p class="hint">每月 29／30／31 日及每年 2／29 日，遇不存在的日期會跳過該次。</p>
+            </div>
+            <div class="panel shortcuts" data-section="version" hidden>
+              <h3>鍵盤操作</h3>
+              <p>在行事曆或備註頁，未輸入文字時使用。</p>
+              <div class="kv">
+                搜尋
+                <kbd>/</kbd>
+              </div>
+              <div class="kv">
+                在本頁新增
+                <kbd>N</kbd>
+              </div>
+              <div class="kv">
+                行事曆快速輸入（電腦版）
+                <kbd>Q</kbd>
+              </div>
+              <div class="kv">
+                回到今天
+                <kbd>T</kbd>
+              </div>
+              <div class="kv">
+                選取日期
+                <kbd>← ↑ ↓ →</kbd>
+              </div>
+              <div class="kv">
+                前後切換
+                <kbd>PgUp / PgDn</kbd>
+              </div>
+              <div class="kv">
+                儲存編輯
+                <kbd>Ctrl / ⌘ + Enter</kbd>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
-  </div>
-  <div class="segments filter-row" role="group" aria-label="備註篩選"><button class="filter" data-filter="all">全部</button><button class="filter" data-filter="open">未完成</button><button class="filter" data-filter="completed">已完成</button><button class="filter" data-filter="pinned">置頂</button></div>
-  <div id="notesList" class="notes-grid" tabindex="0" role="region" aria-label="備註列表，可捲動"></div>
-</section>
-<section id="settingsView" class="view" aria-label="設定"><div class="page-head"><h2>設定</h2></div>
-<div class="segments settings-tools" role="group" aria-label="設定分類">
-  <button data-settings="account" aria-pressed="true">帳號與同步</button>
-  <button data-settings="personal" aria-pressed="false">偏好設定</button>
-  <button data-settings="version" aria-pressed="false">版本更新</button>
-</div>
-<div class="settings-grid" id="settingsList" tabindex="0" role="region" aria-label="設定內容">
-<div class="panel" data-section="account"><h3>Google 帳號</h3><div id="googleIdentityCard" class="google-identity hidden"><span id="googleAvatarFallback" class="avatar">G</span><img id="googleAvatar" class="avatar hidden" alt=""><div class="identity-text"><strong id="googleIdentityName"></strong><span id="googleIdentityEmail" class="hint"></span></div><span id="googleIdentityBadge" class="badge"></span></div><p id="googleStatus" class="hint">尚未登入；可以先使用本機功能。</p><p id="autoLoginStatus" class="hint">正在檢查自動登入設定…</p><div class="button-row"><button id="googleLoginBtn" class="primary">登入 Google</button><button id="googleLogoutBtn" class="secondary hidden">登出</button></div></div>
-<div class="panel" data-section="account"><h3>共享工作區</h3><div id="workspaceStatus" class="hint">登入後即可加入共享工作區。</div><details><summary>成員</summary><div id="workspaceMembers"></div></details><label for="driveFolderInput">Google Drive 共用資料夾</label><input id="driveFolderInput" placeholder="貼上共用資料夾連結"><button id="verifyDriveBtn" class="secondary full">加入／測試連線</button><p id="driveStatus" class="hint"></p></div>
-<div class="panel" data-section="account"><h3>同步與備份</h3><div class="kv"><span>最後同步</span><strong id="lastSync">—</strong></div><div class="kv"><span>待同步項目</span><strong id="queueCount">0</strong></div><div id="queueErrors" class="hint"></div><div class="button-row"><button id="backupBtn" class="primary">立即備份</button><button id="restoreBtn" class="secondary">還原備份</button><button id="exportBtn" class="secondary">匯出本機備份</button><button id="importBtn" class="secondary">匯入備份</button><button id="guestImportBtn" class="secondary">匯入本機模式內容</button><button id="recoverBtn" class="secondary">復原上次還原</button></div><input id="importFile" type="file" accept=".json,application/json" class="hidden"><p id="backupStatus" class="hint">備份保存行程、備註與附件連結；附件檔案保留在 Drive。</p></div>
-<div class="panel" data-section="personal" hidden><h3>通知提醒</h3><p id="pushStatus" class="hint"></p><div class="button-row"><button id="enablePushBtn" class="primary">啟用通知</button><button id="testPushBtn" class="secondary">測試通知</button></div><details><summary>通知狀態</summary><div id="pushDiagnostics" class="hint">啟用後可查看本裝置訂閱與伺服器狀態。</div><button id="refreshPushBtn" class="secondary full">重新檢查</button></details></div>
-<div class="panel" data-section="personal" hidden><h3>外觀</h3><div class="theme-switch"><button class="secondary theme-option" data-theme-choice="dark">深色</button><button class="secondary theme-option" data-theme-choice="light">淺色</button></div><label for="uiStyleSelect">主題配色</label><select id="uiStyleSelect"><option value="mint">薄荷青</option><option value="cartoon-lime">黃綠草地</option><option value="cartoon-sky">天空藍</option><option value="cartoon-peach">蜜桃橘</option><option value="cartoon-lavender">薰衣草紫</option><option value="cartoon-berry">莓果粉</option><option value="cartoon-mint">薄荷汽水</option><option value="cartoon-lemon">檸檬奶油</option><option value="cartoon-coral">珊瑚夕陽</option><option value="cartoon-cocoa">焦糖可可</option><option value="cartoon-night">星空靛藍</option></select></div>
-<div class="panel" data-section="personal" hidden><h3>分類管理</h3><div id="categoryList" class="category-list"></div><div class="input-action"><input id="newCategory" maxlength="40" placeholder="新增分類" aria-label="新分類名稱"><button id="addCategoryBtn" class="secondary" aria-label="新增分類">＋</button></div><p class="hint">分類選單會同步套用到新增行程與備註；刪除選單項目不會刪除既有記錄。</p></div>
-<div class="panel" data-section="version" hidden><h3>版本更新</h3><div class="kv"><span>目前版本</span><strong id="currentVersion"></strong></div><div class="kv"><span>最新版本</span><strong id="latestVersion">檢查中…</strong></div><div class="button-row"><button id="checkUpdateBtn" class="primary">檢查更新</button><button id="forceUpdateBtn" class="secondary">重新下載程式</button></div><p id="updateStatus" class="hint">啟動時自動檢查；新版本準備完成後自動更新。</p><p id="releaseNotes" class="hint"></p></div>
-<div class="panel" data-section="personal" hidden><h3>時間與資料</h3><label for="timezoneInput">工作區時區</label><input id="timezoneInput" value="Asia/Taipei"><p class="hint">行程顯示、時間輸入與重複提醒使用同一時區。所有時間採 24 小時制。</p><p class="hint">每月 29／30／31 日及每年 2／29 日，遇不存在的日期會跳過該次。</p></div>
-<div class="panel shortcuts" data-section="version" hidden><h3>鍵盤操作</h3>
-<p>在行事曆或備註頁，未輸入文字時使用。</p>
-<div class="kv">搜尋 <kbd>/</kbd></div><div class="kv">在本頁新增 <kbd>N</kbd></div>
-<div class="kv">回到今天 <kbd>T</kbd></div><div class="kv">選取日期 <kbd>← ↑ ↓ →</kbd></div>
-<div class="kv">前後切換 <kbd>PgUp / PgDn</kbd></div>
-<div class="kv">儲存編輯 <kbd>Ctrl / ⌘ + Enter</kbd></div></div>
-</div></section>
-</main></div>
-<dialog id="jumpDialog" aria-labelledby="jumpTitle">
-<div class="dialog-head"><h2 id="jumpTitle">前往年月</h2><button type="button" id="jumpClose" aria-label="關閉" class="icon-btn"><svg><use href="#i-close"/></svg></button></div>
-<div class="jump-body">
-<div class="jump-year"><button id="prevYear" class="icon-btn prev" aria-label="上一年"><svg><use href="#i-arrow"/></svg></button>
-<input id="jumpYear" type="number" min="1000" max="9998" inputmode="numeric" aria-label="年份" required>
-<button id="nextYear" class="icon-btn" aria-label="下一年"><svg><use href="#i-arrow"/></svg></button></div>
-<div id="jumpMonths" role="group" aria-label="月份"></div>
-</div></dialog>
-<aside id="floatPanel" hidden aria-labelledby="floatDate">
-  <div class="float-head">
-    <div class="float-caption"><h2 id="floatDate"></h2><span id="floatMiniCount" aria-live="polite"></span></div>
-    <button type="button" id="floatFold" aria-label="縮小代辦小窗" title="縮小代辦小窗" aria-expanded="true" aria-controls="floatSummary floatRows floatCompose">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path class="float-expand-line" d="M12 5v14"/></svg>
-    </button>
-    <button type="button" id="floatClose" aria-label="關閉代辦小窗" title="關閉代辦小窗">×</button>
-  </div>
-  <div class="float-section" id="floatSummary"><strong>今日紀錄</strong><span id="floatCount"></span></div>
-  <div id="floatRows" tabindex="0" aria-label="今日紀錄，點選項目可編輯排程"></div>
-  <div class="float-compose" id="floatCompose">
-    <div class="float-section"><label for="floatInput">新增代辦</label><span>Shift + Enter 換行</span></div>
-    <textarea id="floatInput" rows="3" placeholder="輸入或貼上內容，按 Enter 儲存" aria-describedby="floatStatus"></textarea>
-    <div class="float-tools">
-      <label for="floatDelay">提醒</label>
-      <select id="floatDelay">
-        <option value="none">不指定</option>
-        <option value="10">10 分鐘後</option><option value="30" selected>30 分鐘後</option>
-        <option value="60">1 小時後</option><option value="custom">今天指定時間</option>
-      </select>
-      <button type="button" class="primary" id="floatSave">儲存 ↵</button>
-      <input hidden id="floatClock" type="time" aria-label="指定今天的提醒時間">
+    <dialog id="jumpDialog" aria-labelledby="jumpTitle">
+      <div class="dialog-head">
+        <h2 id="jumpTitle">前往年月</h2>
+        <button type="button" id="jumpClose" aria-label="關閉" class="icon-btn">
+          <svg><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div class="jump-body">
+        <div class="jump-year">
+          <button id="prevYear" class="icon-btn prev" aria-label="上一年">
+            <svg><use href="#i-arrow" /></svg>
+          </button>
+          <input
+            id="jumpYear"
+            type="number"
+            min="1000"
+            max="9998"
+            inputmode="numeric"
+            aria-label="年份"
+            required
+          />
+          <button id="nextYear" class="icon-btn" aria-label="下一年">
+            <svg><use href="#i-arrow" /></svg>
+          </button>
+        </div>
+        <div id="jumpMonths" role="group" aria-label="月份"></div>
+      </div>
+    </dialog>
+    <dialog id="editorDialog" aria-labelledby="editorTitle">
+      <form id="editorForm">
+        <div class="dialog-head">
+          <h2 id="editorTitle">新增行程</h2>
+          <button type="button" id="editorCloseBtn" class="icon-btn" aria-label="關閉">
+            <svg><use href="#i-close" /></svg>
+          </button>
+        </div>
+        <div id="editorFields"></div>
+        <p id="editorStatus" role="status" hidden></p>
+        <div id="uploadPanel" class="hidden">
+          <span id="uploadStatus"></span>
+          <progress id="uploadProgress" max="100" value="0"></progress>
+          <button type="button" id="cancelUploadBtn" class="secondary">取消上傳</button>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="deleteItemBtn" class="danger hidden">刪除</button>
+          <button type="button" id="discardDraftBtn" class="secondary hidden">捨棄草稿</button>
+          <span class="spacer"></span>
+          <button type="button" id="editorCancelBtn" class="secondary">關閉</button>
+          <button type="submit" id="saveItemBtn" class="primary">儲存</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="wallpaperDialog" aria-labelledby="wallpaperHeading">
+      <div class="dialog-head">
+        <h2 id="wallpaperHeading">月曆截圖</h2>
+        <button type="button" id="closeWallpaper" class="icon-btn" aria-label="關閉">
+          <svg><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div class="wallpaper-options">
+        <label>
+          桌布解析度
+          <select id="wallpaperSize">
+            <option value="1920x1080">1920 × 1080（16:9）</option>
+            <option value="1920x1200">1920 × 1200（16:10）</option>
+            <option value="2560x1440">2560 × 1440（16:9）</option>
+            <option value="2560x1600">2560 × 1600（16:10）</option>
+            <option value="3840x2160">3840 × 2160（16:9）</option>
+          </select>
+        </label>
+        <label>
+          配色
+          <select id="wallpaperTheme">
+            <option value="dark">深色</option>
+            <option value="light">淺色</option>
+          </select>
+        </label>
+        <label>
+          <input id="wallpaperSpace" type="checkbox" checked />
+          左側預留圖示空間
+        </label>
+        <label>
+          <input id="wallpaperDone" type="checkbox" checked />
+          顯示已完成
+        </label>
+      </div>
+      <div class="wallpaper-preview"><canvas id="wallpaperCanvas" aria-label="月曆桌布預覽"></canvas></div>
+      <div class="dialog-actions">
+        <p class="hint" role="status" id="wallpaperStatus"></p>
+        <button id="downloadWallpaper" type="button" class="primary">下載 PNG</button>
+      </div>
+    </dialog>
+    <dialog id="quickDialog">
+      <div class="quick-menu">
+        <h2>快速新增</h2>
+        <button id="quickEvent">
+          <svg><use href="#i-calendar" /></svg>
+          新增行程
+          <span id="quickDate" class="hint"></span>
+        </button>
+        <button id="quickNote">
+          <svg><use href="#i-note" /></svg>
+          新增備註
+        </button>
+        <button id="quickClose" class="secondary">取消</button>
+      </div>
+    </dialog>
+    <dialog id="restoreDialog">
+      <div class="dialog-head">
+        <h2>還原備份</h2>
+        <button id="restoreCloseBtn" class="icon-btn" aria-label="關閉">×</button>
+      </div>
+      <div class="restore-body">
+        <p id="restoreInfo"></p>
+        <p>還原會取代目前工作區資料。執行前會下載一份復原備份；確認瀏覽器已保留下載檔案。</p>
+        <p>若其他成員在預覽後修改資料，還原會中止，請重新預覽。</p>
+        <div id="restoreProgress" role="status"></div>
+      </div>
+      <div class="dialog-actions">
+        <button id="restoreCancelBtn" class="secondary">取消</button>
+        <button id="restoreConfirmBtn" class="primary">確認還原</button>
+      </div>
+    </dialog>
+    <div id="undoBar" hidden>
+      <span id="undoLabel" role="status"></span>
+      <button id="undoEvent" type="button">復原</button>
     </div>
-    <p id="floatStatus" role="status"></p>
-  </div>
-</aside>
-<dialog id="editorDialog" aria-labelledby="editorTitle"><form id="editorForm"><div class="dialog-head"><h2 id="editorTitle">新增行程</h2><button type="button" id="editorCloseBtn" class="icon-btn" aria-label="關閉"><svg><use href="#i-close"/></svg></button></div><div id="editorFields"></div><p id="editorStatus" role="status" hidden></p><div id="uploadPanel" class="hidden"><span id="uploadStatus"></span><progress id="uploadProgress" max="100" value="0"></progress><button type="button" id="cancelUploadBtn" class="secondary">取消上傳</button></div><div class="dialog-actions"><button type="button" id="deleteItemBtn" class="danger hidden">刪除</button><button type="button" id="discardDraftBtn" class="secondary hidden">捨棄草稿</button><span class="spacer"></span><button type="button" id="editorCancelBtn" class="secondary">關閉</button><button type="submit" id="saveItemBtn" class="primary">儲存</button></div></form></dialog>
-<dialog id="wallpaperDialog" aria-labelledby="wallpaperHeading">
-  <div class="dialog-head"><h2 id="wallpaperHeading">月曆截圖</h2><button type="button" id="closeWallpaper" class="icon-btn" aria-label="關閉"><svg><use href="#i-close"/></svg></button></div>
-  <div class="wallpaper-options">
-    <label>桌布解析度<select id="wallpaperSize">
-      <option value="1920x1080">1920 × 1080（16:9）</option>
-      <option value="1920x1200">1920 × 1200（16:10）</option>
-      <option value="2560x1440">2560 × 1440（16:9）</option>
-      <option value="2560x1600">2560 × 1600（16:10）</option>
-      <option value="3840x2160">3840 × 2160（16:9）</option>
-    </select></label>
-    <label>配色<select id="wallpaperTheme"><option value="dark">深色</option><option value="light">淺色</option></select></label>
-    <label><input id="wallpaperSpace" type="checkbox" checked>左側預留圖示空間</label>
-    <label><input id="wallpaperDone" type="checkbox" checked>顯示已完成</label>
-  </div>
-  <div class="wallpaper-preview"><canvas id="wallpaperCanvas" aria-label="月曆桌布預覽"></canvas></div>
-  <div class="dialog-actions"><p class="hint" role="status" id="wallpaperStatus"></p><button id="downloadWallpaper" type="button" class="primary">下載 PNG</button></div>
-</dialog>
-<dialog id="quickDialog"><div class="quick-menu"><h2>快速新增</h2><button id="quickEvent"><svg><use href="#i-calendar"/></svg>新增行程<span id="quickDate" class="hint"></span></button><button id="quickNote"><svg><use href="#i-note"/></svg>新增備註</button><button id="quickClose" class="secondary">取消</button></div></dialog>
-<dialog id="restoreDialog"><div class="dialog-head"><h2>還原備份</h2><button id="restoreCloseBtn" class="icon-btn" aria-label="關閉">×</button></div><div class="restore-body"><p id="restoreInfo"></p><p>還原會取代目前工作區資料。執行前會下載一份復原備份；確認瀏覽器已保留下載檔案。</p><p>若其他成員在預覽後修改資料，還原會中止，請重新預覽。</p><div id="restoreProgress" role="status"></div></div><div class="dialog-actions"><button id="restoreCancelBtn" class="secondary">取消</button><button id="restoreConfirmBtn" class="primary">確認還原</button></div></dialog>
-<div id="undoBar" hidden><span id="undoLabel" role="status"></span><button id="undoEvent" type="button">復原</button></div>
-<button id="toTopBtn" class="to-top hidden" aria-label="回到最上方">↑</button><div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="config.js"></script><script type="module" src="app.js"></script>
-</body></html>
+    <button id="toTopBtn" class="to-top hidden" aria-label="回到最上方">↑</button>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="config.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

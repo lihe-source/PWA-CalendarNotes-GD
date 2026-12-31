@@ -1,5 +1,7 @@
 # 部署／升級步驟
 
+**V3_9_1 純 PWA：** 若目前是 V3_9 或 V4_0 的網頁版，請先看 [UPDATE_V3_9_1.txt](UPDATE_V3_9_1.txt)。保留原網址和發布路徑，檢查設定後一次更新 10 個檔案，特別注意新增的 desktop.css、floating.css 及新版 release.mjs。既有後端不需重部署。以下為先前版本歷史。
+
 **從 V3_8 升級到 V3_9：** 一次更新 index.html、style.css、floating.js、config.js、service-worker.js、version.json。詳見 UPDATE_V3_9.txt。既有 Worker 和 D1 不需調整。
 
 **從 V3_7 升級到 V3_8：** 一起更新 index.html、app.js、floating.js、planner-ui.js、config.js、service-worker.js 與 version.json。詳見 UPDATE_V3_8.txt。不需要改動既有 Worker 或 D1。
