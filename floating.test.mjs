@@ -79,6 +79,26 @@ test('PiP moves the panel, refreshes in its own document, follows midnight and r
   h.child.close();assert.equal(h.panel.ownerDocument,h.root);assert.equal(h.api.visible,false);
   assert.equal(h.get('Btn')['aria-pressed'],'false');
 });
+
+test('minimizing during save commits once and keeps the summary open without focus theft',async()=>{
+  const h=floatHarness();await h.get('Btn').onclick();
+  let finish,focus=0;
+  const input=h.get('Input');input.focus=()=>focus++;input.value='排程一';
+  const commit=h.config.commit;
+  h.config.commit=async(...args)=>{await new Promise(resolve=>{finish=resolve});await commit(...args)};
+  const pending=h.get('Save').onclick();h.get('Fold').onclick();finish();await pending;
+  assert.equal(h.writes.length,1);assert.equal(focus,0);
+  assert.equal(h.panel.dataset.mini,'true');assert.equal(h.get('MiniCount').textContent,'1 筆未完成');
+  h.get('Fold').onclick();assert.equal(focus,1);assert.equal(input.value,'');
+});
+test('compact view exposes a separate restore button, hides only details and keeps close available',()=>{
+ const html=readFileSync(new URL('index.html',import.meta.url),'utf8');
+ const css=readFileSync(new URL('style.css',import.meta.url),'utf8');
+ assert.match(html,/id="floatFold"[^>]*aria-expanded="true"[^>]*aria-controls="floatSummary floatRows floatCompose"/);
+ for(const id of ['floatClose','floatMiniCount','floatSummary','floatRows','floatCompose'])assert.ok(html.includes('id="'+id+'"'));
+ assert.ok(css.includes('#floatPanel[data-mini=true] > :not(.float-head){display:none}'));
+ assert.ok(css.includes('body[data-view=calendar] #floatPanel[data-mini=true]'));
+});
 test('blocked PiP falls back; Enter persists once, shows the item and opens that same event',async()=>{
   const h=floatHarness(true);
   h.host.documentPictureInPicture.requestWindow=async()=>{throw new Error('not supported')};
@@ -169,4 +189,41 @@ test('a saved custom clock applies to the new day, never the previous date',asyn
  await next.get('Btn').onclick();next.get('Input').value='第二筆';await next.get('Save').onclick();
  assert.equal(next.writes[0].item.start_at,'2027-01-01T15:57:00.000Z');
  api.close();
+});
+
+test('in-page minimization keeps text, reminder, list and update guard intact without submitting',async()=>{
+  const h=floatHarness();await h.get('Btn').onclick();
+  const fold=h.get('Fold'),input=h.get('Input');
+  input.value='尚未送出\n保留換行';input.oninput();
+  h.get('Delay').value='custom';h.get('Delay').onchange();
+  h.get('Clock').value='23:58';h.get('Clock').oninput();
+  fold.onclick();
+  assert.equal(h.panel.dataset.mini,'true');assert.equal(fold['aria-expanded'],'false');
+  assert.equal(h.get('Btn')['aria-pressed'],'true');assert.ok(h.api.visible&&h.api.busy);
+  assert.equal(h.writes.length,0);
+  h.ctx.day='2027-01-01';h.ctx.events=[item(),{...item(),id:'done',completed:true}];h.api.render();
+  assert.equal(h.get('Date').textContent,taskDate(h.ctx.day));
+  assert.equal(h.get('MiniCount').textContent,'1 筆未完成');
+  fold.onclick();assert.equal(h.panel.dataset.mini,'false');assert.equal(fold['aria-expanded'],'true');
+  assert.equal(input.value,'尚未送出\n保留換行');assert.equal(h.get('Clock').value,'23:58');
+  assert.equal(h.get('Clock').hidden,false);assert.equal(h.writes.length,0);
+});
+test('independent window shrinks and restores its actual user-resized size',async()=>{
+  const h=floatHarness(true),calls=[];
+  Object.assign(h.child,{outerWidth:446,outerHeight:650,innerWidth:440,innerHeight:610,
+    resizeTo:(w,h)=>calls.push([w,h])});
+  await h.get('Btn').onclick();const fold=h.get('Fold');
+  fold.onclick();assert.equal(h.child.closed,false);assert.equal(h.panel.ownerDocument,h.child.document);
+  assert.ok(calls[0][0]<446&&calls[0][1]<650);
+  fold.onclick();assert.deepEqual(calls[1],[446,650]);
+  fold.onclick();h.child.close();assert.ok(h.panel.hidden);assert.equal(h.panel.dataset.mini,'false');
+  assert.equal(h.panel.ownerDocument,h.root);
+});
+test('refusing window resizing still allows compact UI, restore and close',async()=>{
+  const h=floatHarness(true);h.child.resizeTo=()=>{throw new Error('resize rejected')};
+  await h.get('Btn').onclick();const fold=h.get('Fold');
+  fold.onclick();assert.equal(h.panel.dataset.mini,'true');assert.match(fold['aria-label'],/展開/);
+  fold.onclick();assert.match(fold['aria-label'],/縮小/);
+  fold.onclick();h.get('Close').onclick();assert.equal(h.api.visible,false);
+  assert.equal(h.get('Btn')['aria-pressed'],'false');
 });

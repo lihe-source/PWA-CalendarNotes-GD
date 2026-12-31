@@ -56,7 +56,8 @@ export const submitKey=e=>e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCod
 export function bindFloat({root=document,host=window,now=()=>new Date(),context,commit,refresh,edit,subscription,onIdle,explain}){
   const el=id=>root.querySelector('#float'+id);
   const panel=el('Panel'),toggle=el('Btn'),input=el('Input'),list=el('Rows'),save=el('Save');
-  const heading=el('Date'),count=el('Count');
+  const heading=el('Date'),count=el('Count'),miniCount=el('MiniCount'),fold=el('Fold');
+  let mini=false,fullSize=null,reopenFull=false;
   const delay=el('Delay'),clock=el('Clock'),status=el('Status');
   let pip=null,busy=false,opening=false,scope=null,day='',lastEvents=null,zone='',lastId='',notice='',noticeId='';
   const message=(text,error=false)=>{status.textContent=text;status.dataset.error=String(error)};
@@ -99,8 +100,33 @@ export function bindFloat({root=document,host=window,now=()=>new Date(),context,
     }catch{}
     clock.hidden=delay.value!=='custom';
   }
+  function setMini(value){
+    mini=value;
+    panel.dataset.mini=String(mini);
+    fold.title=mini?'展開代辦小窗':'縮小代辦小窗';
+    fold.setAttribute('aria-label',fold.title);
+    fold.setAttribute('aria-expanded',String(!mini));
+  }
+  fold.onclick=()=>{
+    if(panel.hidden)return;
+    if(!mini)draft();
+    setMini(!mini);
+    panel.scrollTop=0;
+    if(pip&&!pip.closed){
+      // Resize directly in the click handler, accounting for the browser frame.
+      const w=pip.outerWidth||382,h=pip.outerHeight||510;
+      if(mini)fullSize=[w,h];
+      const frameW=Math.max(0,w-(pip.innerWidth||w)),frameH=Math.max(0,h-(pip.innerHeight||h));
+      const size=mini?[Math.min(w,304+frameW),Math.min(h,62+frameH)]:fullSize;
+      try{pip.resizeTo(...size)}catch{/* The in-window compact bar still works. */}
+    }
+    if(!mini&&!input.readOnly)input.focus({preventScroll:true});
+  };
   function close(){
-    draft();panel.hidden=true;toggle.setAttribute('aria-pressed','false');
+    draft();
+    if(pip)reopenFull=mini;
+    setMini(false);
+    panel.hidden=true;toggle.setAttribute('aria-pressed','false');
     const child=pip;pip=null;
     if(panel.ownerDocument!==root)root.body.append(panel);
     if(child&&!child.closed)child.close();
@@ -127,7 +153,9 @@ export function bindFloat({root=document,host=window,now=()=>new Date(),context,
     day=ctx.day;lastEvents=ctx.events;zone=ctx.zone;
     heading.textContent=taskDate(day);
     const items=todayRows(ctx.events,ctx.items(),day,zone);
-    count.textContent=items.filter(e=>!e.completed).length+' 未完成 / '+items.length+' 筆';
+    const pending=items.filter(e=>!e.completed).length;
+    count.textContent=pending+' 未完成 / '+items.length+' 筆';
+    miniCount.textContent=pending+' 筆未完成';
     const doc=panel.ownerDocument,fragment=doc.createDocumentFragment();
     if(!items.length){
       const p=doc.createElement('p');p.textContent='今天還沒有紀錄';fragment.append(p);
@@ -154,7 +182,7 @@ export function bindFloat({root=document,host=window,now=()=>new Date(),context,
     try{
       if(host.documentPictureInPicture?.requestWindow){
         try{
-          const child=await host.documentPictureInPicture.requestWindow({width:382,height:510});
+          const child=await host.documentPictureInPicture.requestWindow({width:382,height:510,preferInitialWindowPlacement:reopenFull});
           if(initial!==context().scope){child.close();return}
           pip=child;
           const doc=child.document,link=doc.createElement('link');
@@ -173,7 +201,7 @@ export function bindFloat({root=document,host=window,now=()=>new Date(),context,
     }finally{opening=false}
   }
   async function submit(){
-    if(busy)return;
+    if(busy||mini||panel.hidden)return;
     const ctx=context();
     if(scope!==ctx.scope||!ctx.writable){render();return}
     let item;
@@ -200,7 +228,7 @@ export function bindFloat({root=document,host=window,now=()=>new Date(),context,
       if(scope===ctx.scope)message('未儲存：'+explain(error),true);
     }finally{
       busy=false;render();
-      if(!panel.hidden&&!input.readOnly)input.focus();
+      if(!panel.hidden&&!mini&&!input.readOnly)input.focus();
       onIdle();
     }
   }

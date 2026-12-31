@@ -141,7 +141,7 @@ test('background worker change waits for editing and download-bearing dialog to 
 });
 test('offline manifest precaches all 22 correct files and rejects a modified resource',async()=>{
  const version=JSON.parse(read('version.json'));
- assert.equal(version.build,308);assert.equal(version.version,'V3_8');assert.equal(Object.keys(version.assets).length,22);
+ assert.equal(version.build,309);assert.equal(version.version,'V3_9');assert.equal(Object.keys(version.assets).length,22);
  for(const [path,hash] of Object.entries(version.assets)){
    const bytes=readFileSync(new URL(path==='./'?'./index.html':path,import.meta.url));assert.equal(createHash('sha256').update(bytes).digest('hex'),hash);
  }
@@ -292,9 +292,9 @@ test('unchanged events survive a note-only sync, but edited events replace the c
   assert.equal(t.run("eventsOn('2026-12-24')[0].title"),'after');
 });
 test('manual update refreshes displayed version and both actions become usable again',async()=>{
-  const t=appHarness();Object.assign(t.box.window.APP_CONFIG,{VERSION:'V3_8',BUILD:308});
-  t.box.AbortSignal=AbortSignal;t.box.fetch=async()=>Response.json({version:'V3_8',build:308});
-  await t.box.checkUpdate(true);assert.equal(t.get('#latestVersion').textContent,'V3_8');
+  const t=appHarness();Object.assign(t.box.window.APP_CONFIG,{VERSION:'V3_9',BUILD:309});
+  t.box.AbortSignal=AbortSignal;t.box.fetch=async()=>Response.json({version:'V3_9',build:309});
+  await t.box.checkUpdate(true);assert.equal(t.get('#latestVersion').textContent,'V3_9');
   assert.equal(t.get('#checkUpdateBtn').disabled,false);assert.equal(t.get('#forceUpdateBtn').disabled,false);
   t.get('#jumpDialog').open=true;assert.ok(t.run('updateBusy()'));
 });

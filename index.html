@@ -110,10 +110,16 @@
 <div id="jumpMonths" role="group" aria-label="月份"></div>
 </div></dialog>
 <aside id="floatPanel" hidden aria-labelledby="floatDate">
-  <div class="float-head"><h2 id="floatDate"></h2><button type="button" id="floatClose" aria-label="關閉代辦小窗">×</button></div>
-  <div class="float-section"><strong>今日紀錄</strong><span id="floatCount"></span></div>
+  <div class="float-head">
+    <div class="float-caption"><h2 id="floatDate"></h2><span id="floatMiniCount" aria-live="polite"></span></div>
+    <button type="button" id="floatFold" aria-label="縮小代辦小窗" title="縮小代辦小窗" aria-expanded="true" aria-controls="floatSummary floatRows floatCompose">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path class="float-expand-line" d="M12 5v14"/></svg>
+    </button>
+    <button type="button" id="floatClose" aria-label="關閉代辦小窗" title="關閉代辦小窗">×</button>
+  </div>
+  <div class="float-section" id="floatSummary"><strong>今日紀錄</strong><span id="floatCount"></span></div>
   <div id="floatRows" tabindex="0" aria-label="今日紀錄，點選項目可編輯排程"></div>
-  <div class="float-compose">
+  <div class="float-compose" id="floatCompose">
     <div class="float-section"><label for="floatInput">新增代辦</label><span>Shift + Enter 換行</span></div>
     <textarea id="floatInput" rows="3" placeholder="輸入或貼上內容，按 Enter 儲存" aria-describedby="floatStatus"></textarea>
     <div class="float-tools">
