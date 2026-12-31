@@ -1,5 +1,7 @@
 # 部署／升級步驟
 
+**從 V3_7 升級到 V3_8：** 一起更新 index.html、app.js、floating.js、planner-ui.js、config.js、service-worker.js 與 version.json。詳見 UPDATE_V3_8.txt。不需要改動既有 Worker 或 D1。
+
 **從 V3_6 升級到 V3_7：** 先完成同步與備份，依 `UPDATE_V3_7.txt` 一次提交 7 個前端檔及 release.mjs（新增 floating.js 必須包含在離線清單）。原有 Worker、D1 及推播設定可沿用。
 
 **從 V3_5 升級到 V3_6：** 完成同步並備份，依 `UPDATE_V3_6.txt` 一次更新 `app.js`、`style.css`、`config.js`、`service-worker.js`、`version.json`。不需變更 Worker 或 D1。若有自訂設定，保留原設定並重新產生版本清單。

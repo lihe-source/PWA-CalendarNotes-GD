@@ -1,34 +1,44 @@
 import {dateKeyInZone,fromZoned} from './recurrence.js';
-import {orderDay} from './planner-ui.js';
+import {allDayRange,orderDay} from './planner-ui.js';
 
 // The prefix travels with existing event records, including older clients and backups.
 const PENDING='待排程｜';
 const waiting=e=>e.title?.startsWith(PENDING);
+export const unscheduled=e=>waiting(e)&&!!e.all_day&&!e.reminder_minutes?.length;
+const validClock=value=>typeof value==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+const validMode=value=>['10','30','60','custom','none'].includes(value);
 export function taskDate(day){
   const dow=['Sun.','Mon.','Tue.','Wed.','Thur.','Fri.','Sat.'][new Date(day+'T12:00:00Z').getUTCDay()];
   return day.replaceAll('-','/')+' ('+dow+') 代辦事項';
 }
 export function taskTime(choice,zone,now){
   if(['10','30','60'].includes(choice))return new Date((Math.floor(now.getTime()/60000)+Number(choice))*60000);
-  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(choice))throw new Error('請選擇提醒時間。');
+  if(!validClock(choice))throw new Error('請選擇提醒時間。');
   const [year,month,day]=dateKeyInZone(now,zone).split('-').map(Number);
   const [hour,minute]=choice.split(':').map(Number);
   const target=fromZoned({year,month,day,hour,minute},zone);
-  if(!target||target<=now)throw new Error('請選今天稍後的時間，或改用「30 分鐘後」。');
+  if(!target||target<=now)throw new Error('此時間已過或無效。請選今天稍後的時間，或改用「不指定」。');
   return target;
 }
 export function createTask(raw,choice,zone,now=new Date(),id=crypto.randomUUID()){
   if(!raw.trim())throw new Error('請先輸入代辦事項。');
   if(raw.length>30000)throw new Error('超過 30,000 字元，請分成多筆儲存。');
-  const start=taskTime(choice,zone,now),stamp=now.toISOString();
+  const untimed=choice==='none',stamp=now.toISOString();
+  let range;
+  if(untimed){
+    const day=dateKeyInZone(now,zone);
+    range=allDayRange(day,day,zone);
+  }else{
+    const start=taskTime(choice,zone,now);
+    range={start_at:start.toISOString(),end_at:new Date(+start+1800000).toISOString()};
+  }
   const summary=Array.from(raw.trim().replace(/\s+/gu,' ')).slice(0,120).join('');
   return {id,title:PENDING+summary,description:raw,category:'',location:'',completed:false,
-    start_at:start.toISOString(),end_at:new Date(+start+1800000).toISOString(),
-    reminder_minutes:[0],repeat_rule:'',all_day:false,attachment_meta:[],
+    ...range,reminder_minutes:untimed?[]:[0],repeat_rule:'',all_day:untimed,attachment_meta:[],
     created_at:stamp,updated_at:stamp,deleted_at:null,revision:0};
 }
 export function scheduledTitle(before,after){
-  if(!waiting(before)||!waiting(after))return after.title;
+  if(!waiting(before)||!waiting(after)||(unscheduled(before)&&after.all_day))return after.title;
   const changed=!!before.all_day!==!!after.all_day||['start_at','end_at'].some(k=>Date.parse(before[k])!==Date.parse(after[k]));
   return changed?after.title.slice(PENDING.length).trim()||after.title:after.title;
 }
@@ -43,7 +53,7 @@ export function todayRows(all,dayItems,day,zone){
 export const submitKey=e=>e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!e.repeat;
 
 // Keep listeners and the persistence pipeline in the owning calendar tab.
-export function bindFloat({root=document,host=window,context,commit,refresh,edit,subscription,onIdle,explain}){
+export function bindFloat({root=document,host=window,now=()=>new Date(),context,commit,refresh,edit,subscription,onIdle,explain}){
   const el=id=>root.querySelector('#float'+id);
   const panel=el('Panel'),toggle=el('Btn'),input=el('Input'),list=el('Rows'),save=el('Save');
   const heading=el('Date'),count=el('Count');
@@ -51,6 +61,20 @@ export function bindFloat({root=document,host=window,context,commit,refresh,edit
   let pip=null,busy=false,opening=false,scope=null,day='',lastEvents=null,zone='',lastId='',notice='',noticeId='';
   const message=(text,error=false)=>{status.textContent=text;status.dataset.error=String(error)};
   const storageKey=()=>new URL('./',root.baseURI).href+':floating:'+scope;
+  let lastClock='';
+  function preferences(){
+    try{return JSON.parse(host.localStorage.getItem(storageKey()+':reminder'))||{}}catch{return {}}
+  }
+  function remember(mode,value){
+    if(mode==='custom')lastClock=value;
+    else{
+      const stored=preferences().clock;
+      if(validClock(stored))lastClock=stored;
+    }
+    try{host.localStorage.setItem(storageKey()+':reminder',JSON.stringify({mode,clock:lastClock}))}catch{}
+    clock.value=lastClock;
+    clock.hidden=mode!=='custom';
+  }
   function draft(){
     if(scope===null)return;
     try{
@@ -59,11 +83,19 @@ export function bindFloat({root=document,host=window,context,commit,refresh,edit
     }catch{}
   }
   function restore(next){
-    if(scope===next)return;
+    if(scope===next&&(input.value||busy))return;
     scope=next;lastEvents=null;lastId='';notice='';noticeId='';input.value='';delay.value='30';clock.value='';
+    const prefs=preferences();
+    lastClock=validClock(prefs.clock)?prefs.clock:'';
+    clock.value=lastClock;
+    if(validMode(prefs.mode))delay.value=prefs.mode;
     try{
       const saved=JSON.parse(host.sessionStorage.getItem(storageKey()));
-      if(saved)[input.value,delay.value,clock.value]=saved;
+      if(Array.isArray(saved)&&typeof saved[0]==='string'&&validMode(saved[1])){
+        input.value=saved[0];delay.value=saved[1];
+        if(validClock(saved[2]))clock.value=saved[2];
+        else if(delay.value==='custom'&&saved[2]==='')clock.value='';
+      }
     }catch{}
     clock.hidden=delay.value!=='custom';
   }
@@ -90,7 +122,7 @@ export function bindFloat({root=document,host=window,context,commit,refresh,edit
       notice='';noticeId='';
     }
     if(!ctx.writable)message(ctx.blocked);
-    else if(status.dataset.error!=='true')message(notice||'點上方項目可回行事曆排程。'+ctx.hint);
+    else if(status.dataset.error!=='true')message(notice||(delay.value==='none'?'先存為今日待排程，不提醒。點項目可補時間。':'點上方項目可回行事曆排程。'+ctx.hint));
     if(day===ctx.day&&lastEvents===ctx.events&&zone===ctx.zone)return;
     day=ctx.day;lastEvents=ctx.events;zone=ctx.zone;
     heading.textContent=taskDate(day);
@@ -107,7 +139,7 @@ export function bindFloat({root=document,host=window,context,commit,refresh,edit
       label.textContent=waiting(e)?e.title.slice(PENDING.length):e.title;
       const date=dateKeyInZone(e.start_at,zone);
       const stamp=e.all_day?'全天':!e.repeat_rule&&date<day?'跨日':(!e.repeat_rule&&date>day?'明天 ':'')+ctx.format(e.start_at);
-      time.textContent=(e.completed?'✓ ':waiting(e)?'待排 ':'')+stamp;
+      time.textContent=unscheduled(e)?(e.completed?'✓ ':'')+'未指定':(e.completed?'✓ ':waiting(e)?'待排 ':'')+stamp;
       btn.append(label,time);fragment.append(btn);
     }
     list.replaceChildren(fragment);
@@ -145,17 +177,18 @@ export function bindFloat({root=document,host=window,context,commit,refresh,edit
     const ctx=context();
     if(scope!==ctx.scope||!ctx.writable){render();return}
     let item;
-    try{item=createTask(input.value,delay.value==='custom'?clock.value:delay.value,ctx.zone)}
+    const mode=delay.value,value=clock.value;
+    try{item=createTask(input.value,mode==='custom'?value:mode,ctx.zone,now())}
     catch(e){message(e.message,true);return}
     busy=true;render();
     try{
       await commit(item,ctx.scope);
       if(scope===ctx.scope&&context().scope===ctx.scope){
-        input.value='';draft();delay.value='30';clock.value='';clock.hidden=true;
+        input.value='';draft();remember(mode,value);
         const when=(dateKeyInZone(item.start_at,ctx.zone)!==ctx.day?'明天 ':'')+ctx.format(item.start_at);
-        noticeId=item.id;notice='已存入行事曆，暫定 '+when+' 提醒。請點項目編輯排程。'+ctx.hint;
+        noticeId=item.id;notice=mode==='none'?'已存入今日行事曆，不提醒。請點項目補上時間。':'已存入行事曆，暫定 '+when+' 提醒。請點項目編輯排程。'+ctx.hint;
         message(notice);
-        subscription().then(info=>{
+        if(mode!=='none')subscription().then(info=>{
           if(scope===ctx.scope&&noticeId===item.id&&notice&&(!info.subscription||info.permission!=='granted')&&!ctx.hint){
             notice+='此裝置請先在設定啟用通知。';if(status.dataset.error!=='true')message(notice);
           }
@@ -180,9 +213,13 @@ export function bindFloat({root=document,host=window,context,commit,refresh,edit
     status.dataset.error='false';host.focus();edit(item);
   };
   toggle.onclick=open;el('Close').onclick=close;save.onclick=submit;
-  delay.onchange=()=>{clock.hidden=delay.value!=='custom';if(!clock.hidden)clock.focus();draft()};
-  clock.oninput=draft;
-  input.oninput=()=>{draft();notice='';noticeId='';status.dataset.error='false';render()};
+  function changed(){draft();notice='';noticeId='';status.dataset.error='false';render()}
+  delay.onchange=()=>{
+    clock.hidden=delay.value!=='custom';
+    if(!clock.hidden){if(!clock.value)clock.value=lastClock;clock.focus()}
+    changed();
+  };
+  clock.oninput=input.oninput=changed;
   input.onkeydown=e=>{
     if(submitKey(e)){e.preventDefault();return submit()}
     if(e.key==='Enter'&&e.repeat&&!e.isComposing&&!e.shiftKey)e.preventDefault();

@@ -51,7 +51,7 @@ test('pending push points back to the actual calendar record without including p
  assert.equal(messages[0].data.url,'?open=event&id=task1');assert.equal(messages[1].body,'私人內容');
 });
 
-function floatHarness(usePip=false){
+function floatHarness(usePip=false,prefs=new Map()){
   const nodes=new Map(),storage=new Map(),writes=[],edits=[],ctx={scope:'A',day:'2026-12-31',zone,writable:true,events:[],items:()=>ctx.events,format:()=> '15:45',hint:''};
   const element=()=>({dataset:{},children:[],value:'',hidden:false,focus(){},setAttribute(k,v){this[k]=v},
     append(...xs){this.children.push(...xs)},replaceChildren(f){this.children=f?.children||[]}});
@@ -64,9 +64,9 @@ function floatHarness(usePip=false){
   }
   const root=doc();panel.ownerDocument=root;
   const child={document:doc(),closed:false,addEventListener(k,fn){this[k]=fn},close(){this.closed=true;this.pagehide()}};
-  const host={focus(){},sessionStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)||null,removeItem:k=>storage.delete(k)}};
+  const host={focus(){},localStorage:{getItem:k=>prefs.get(k)??null,setItem:(k,v)=>prefs.set(k,v)},sessionStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)||null,removeItem:k=>storage.delete(k)}};
   if(usePip)host.documentPictureInPicture={requestWindow:async()=>child};
-  const config={root,host,context:()=>ctx,commit:async(item,scope)=>{writes.push({item,scope});ctx.events=[item]},refresh:async()=>{},
+  const config={root,host,now:()=>now,context:()=>ctx,commit:async(item,scope)=>{writes.push({item,scope});ctx.events=[item]},refresh:async()=>{},
     edit:item=>edits.push(item),subscription:async()=>({permission:'granted',subscription:{}}),onIdle(){},explain:e=>e.message};
   const api=bindFloat({...config,commit:(...args)=>config.commit(...args)});
   return {api,config,ctx,get,root,child,writes,edits,panel,host,storage};
@@ -101,4 +101,72 @@ test('failure keeps text; draft is isolated by workspace; viewer cannot submit',
   h.ctx.scope='A';h.api.render();h.ctx.writable=false;h.ctx.blocked='唯讀';await h.get('Btn').onclick();
   assert.equal(input.value,'A專用');assert.equal(h.get('Save').disabled,true);
   await h.get('Save').onclick();assert.equal(h.get('Status').textContent,'唯讀');
+});
+
+test('unspecified stays on today only, creates no reminder and handles DST',()=>{
+ const e=item('下週討論','none');
+ assert.equal(e.all_day,true);assert.deepEqual(e.reminder_minutes,[]);
+ assert.equal(e.start_at,'2026-12-30T16:00:00.000Z');
+ assert.equal(e.end_at,'2026-12-31T16:00:00.000Z');
+ const ny=createTask('備料','none','America/New_York',new Date('2026-03-08T16:00:00Z'),'dst');
+ assert.equal(Date.parse(ny.end_at)-Date.parse(ny.start_at),23*3600000);
+ assert.equal(scheduledTitle(e,{...e,all_day:false}),'下週討論');
+});
+test('custom HH:mm survives consecutive captures, restart and a successful switch to none',async()=>{
+ const prefs=new Map(),h=floatHarness(false,prefs);
+ await h.get('Btn').onclick();
+ const mode=h.get('Delay'),clock=h.get('Clock');
+ mode.value='custom';mode.onchange();clock.value='23:56';clock.oninput();
+ for(const text of ['第一次','第二次']){
+   h.get('Input').value=text;await h.get('Save').onclick();
+   assert.equal(mode.value,'custom');assert.equal(clock.value,'23:56');assert.equal(clock.hidden,false);
+   assert.equal(h.writes.at(-1).item.start_at,'2026-12-31T15:56:00.000Z');
+ }
+ const reloaded=floatHarness(false,prefs);await reloaded.get('Btn').onclick();
+ assert.equal(reloaded.get('Delay').value,'custom');assert.equal(reloaded.get('Clock').value,'23:56');
+ mode.value='none';mode.onchange();assert.ok(clock.hidden);
+ h.get('Input').value='暫時不排';await h.get('Save').onclick();
+ assert.deepEqual(h.writes.at(-1).item.reminder_minutes,[]);
+ assert.match(h.get('Status').textContent,/不提醒/);
+ assert.match(h.get('Rows').children[0].children[1].textContent,/未指定/);
+ const back=floatHarness(false,prefs);await back.get('Btn').onclick();
+ assert.equal(back.get('Delay').value,'none');
+ back.get('Delay').value='custom';back.get('Delay').onchange();
+ assert.equal(back.get('Clock').value,'23:56');
+ back.ctx.scope='another';back.api.render();await back.get('Btn').onclick();
+ assert.equal(back.get('Clock').value,'');assert.equal(back.get('Delay').value,'30');
+});
+test('expired times keep the text, failed changes never replace saved preferences',async()=>{
+ const prefs=new Map(),h=floatHarness(false,prefs);await h.get('Btn').onclick();
+ const mode=h.get('Delay'),clock=h.get('Clock');
+ mode.value='custom';mode.onchange();clock.value='08:00';clock.oninput();
+ h.get('Input').value='貼上的文字';await h.get('Save').onclick();
+ assert.equal(h.writes.length,0);assert.equal(h.get('Input').value,'貼上的文字');
+ assert.match(h.get('Status').textContent,/不指定/);
+ mode.value='none';mode.onchange();await h.get('Save').onclick();
+ mode.value='custom';mode.onchange();clock.value='23:59';clock.oninput();
+ h.config.commit=async()=>{throw Error('失敗')};
+ h.get('Input').value='另一筆';await h.get('Save').onclick();
+ const next=floatHarness(false,prefs);await next.get('Btn').onclick();
+ assert.equal(next.get('Delay').value,'none');assert.equal(next.get('Clock').value,'');
+});
+
+test('an unscheduled entry does not create any server push even when moved to tomorrow',()=>{
+ const code=readFileSync(new URL('./worker.js',import.meta.url),'utf8');
+ const src=code.match(/function normalizeMinutes[^\n]+/)[0]+'\n'+code.slice(code.indexOf('function remindersFor('),code.indexOf('function reminderStatements('));
+ const reminders=vm.runInNewContext(src+'\nremindersFor');
+ const e=item('待處理','none');
+ const moved={...e,start_at:'2026-12-31T16:00:00Z',end_at:'2027-01-01T16:00:00Z'};
+ assert.equal(reminders('events',moved,'test','test',zone).length,0);
+ assert.equal(scheduledTitle(e,moved),e.title);
+});
+test('a saved custom clock applies to the new day, never the previous date',async()=>{
+ const prefs=new Map(),h=floatHarness(false,prefs);
+ await h.get('Btn').onclick();h.get('Delay').value='custom';h.get('Delay').onchange();
+ h.get('Clock').value='23:57';h.get('Input').value='第一筆';await h.get('Save').onclick();
+ h.api.close();const next=floatHarness(false,prefs);next.ctx.day='2027-01-01';
+ const api=bindFloat({...next.config,now:()=>new Date('2027-01-01T00:00:00Z')});
+ await next.get('Btn').onclick();next.get('Input').value='第二筆';await next.get('Save').onclick();
+ assert.equal(next.writes[0].item.start_at,'2027-01-01T15:57:00.000Z');
+ api.close();
 });

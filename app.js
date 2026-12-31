@@ -1,4 +1,4 @@
-import {bindFloat,scheduledTitle} from './floating.js';
+import {bindFloat,scheduledTitle,unscheduled} from './floating.js';
 import {drawWallpaper} from './wallpaper.js';
 import {initializeStore,setScope,getScope,all,getMeta,setMeta,listQueue,applyRemote,replaceSnapshot,readLegacy,migrateLegacy,acknowledge,guestRecords} from './db.js';
 import {api,saveRemote,deleteRemote,flushQueue} from './api.js';
@@ -7,7 +7,7 @@ import {extractFolderId,ensureAppFolders,getOrCreateItemFolder,uploadFile,upload
 import {enablePush,subscriptionState,disconnectPush,testPush} from './push.js';
 import {getTaiwanHoliday,TAIWAN_HOLIDAY_OFFICIAL_YEARS} from './holidays.js';
 import {zonedParts,dateKeyInZone,fromZoned,validTimezone} from './recurrence.js';
-import {agendaGroups,draftKey,editorBase,filterNotes,makeDayIndex,calendarRange,monthAt,stepPeriod,compileSearch,orderDay,normalizeSearch,shiftDay,tagsOf} from './planner-ui.js';
+import {allDayRange,agendaGroups,draftKey,editorBase,filterNotes,makeDayIndex,calendarRange,monthAt,stepPeriod,compileSearch,orderDay,normalizeSearch,shiftDay,tagsOf} from './planner-ui.js';
 const cfg=window.APP_CONFIG,$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const state={events:[],notes:[],profile:null,workspace:null,members:[],view:'calendar',mode:'month',preferred:0,filter:'all',selected:'',year:0,month:0,timezone:cfg.DEFAULT_TIMEZONE,driveRoot:'',folders:null,categories:['工作','會議','生活'],editing:null,saving:false,restoring:false,backingUp:false,syncing:false,lastSync:null,authReady:false,authBusy:false};
 let connectionPromise=null,syncPromise=null,toastTimer,legacy=null,uploadController=null,pendingRestore=null,registration=null,updatePromise=null,waitingVersion='',draftTimer,lastMembersAt=0;
@@ -599,7 +599,7 @@ function eventRow(e,day=''){
   const hasEnd=!e.all_day&&Date.parse(e.end_at)>Date.parse(e.start_at);
   const nextDay=hasEnd&&dateKeyInZone(e.end_at,state.timezone)>dateKeyInZone(e.start_at,state.timezone);
   const context=carry?'延續自 '+formatDateTime(e.start_at):nextDay?'跨日':'';
-  const time=e.all_day?'全天':carry?'跨日':formatTime(e.start_at);
+  const time=unscheduled(e)?'未指定':e.all_day?'全天':carry?'跨日':formatTime(e.start_at);
   const end=hasEnd&&!nextDay&&formatTime(e.end_at)!==time?'<small>'+formatTime(e.end_at)+'</small>':'';
   return `<article class="event-card${e.completed?' is-done':''}" data-event-id="${esc(e.id)}"><button type="button" class="list-item${e.completed?' event-done':''}" data-open-event="${esc(e.id)}"><span class="event-time">${time}${end}</span><span class="grow"><strong class="item-title">${e.completed?'✓ ':''}${esc(e.title)}</strong><span class="meta item-meta">${esc([context,e.location||e.category,e.repeat_rule?'重複行程':''].filter(Boolean).join(' · '))}</span>${e.description?`<span class="snippet">${esc(e.description.slice(0,100))}</span>`:''}<span class="item-icons">${e.reminder_minutes?.length?icon('bell'):''}${e.attachment_meta?.length?icon('clip')+`<span class="meta">${e.attachment_meta.length}</span>`:''}</span></span></button>${eventActions(e)}</article>`;
 }
@@ -692,7 +692,7 @@ function timeOptions(max,value){return Array.from({length:max+1},(_,i)=>`<option
 function dateTimeHtml(prefix,label,value,optional=false){const p=value?zonedParts(value,state.timezone):null;return `<section class="dt24-block${optional?'':' event-datetime'}"><div class="dt24-title">${label}${optional?'<span class="format-24h">24 小時制</span>':''}</div><div class="dt24-date-field"><label for="${prefix}Date" class="dt24-label">日期${optional?'（可留空）':''}</label><input id="${prefix}Date" type="date" min="1000-01-01" max="9998-12-31" aria-label="${label}日期" value="${p?dateKey(p.year,p.month,p.day):''}" ${optional?'':'required'}></div><div class="dt24-time-row"><div class="dt24-time-field"><label for="${prefix}Hour" class="dt24-label">時</label><select id="${prefix}Hour" aria-label="${label} 小時">${timeOptions(23,p?.hour??9)}</select></div><span class="dt24-colon">:</span><div class="dt24-time-field"><label for="${prefix}Minute" class="dt24-label">分</label><select id="${prefix}Minute" aria-label="${label} 分鐘">${timeOptions(59,p?.minute??0)}</select></div></div></section>`}
 function readDateTime(prefix,optional=false){const value=$('#'+prefix+'Date').value;if(!value&&optional)return null;if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new Error('請設定有效日期');const [year,month,day]=value.split('-').map(Number);const d=fromZoned({year,month,day,hour:Number($('#'+prefix+'Hour').value),minute:Number($('#'+prefix+'Minute').value),second:0},state.timezone);if(!d)throw new Error('此時間在指定時區不存在，請調整日期或時間');return d.toISOString()}
 function setDateTime(prefix,value){const p=zonedParts(value,state.timezone);$('#'+prefix+'Date').value=dateKey(p.year,p.month,p.day);$('#'+prefix+'Hour').value=p.hour;$('#'+prefix+'Minute').value=p.minute;}
-function bindEventTime(automatic){
+function bindEventTime(automatic,untimed=false){
   const allDay=$('#fAllDay'),duration=$('#duration');
   let minutes=60,manualAllDay=false;
   function reflect(){
@@ -714,6 +714,7 @@ function bindEventTime(automatic){
   }
   function toggle(){
     duration.hidden=allDay.checked;
+    if(untimed)for(const box of document.querySelectorAll('input[name="reminder"]'))box.disabled=allDay.checked;
     for(const prefix of ['fStart','fEnd']){
       $('#'+prefix+'Date').closest('.dt24-block').classList.toggle('all-day',allDay.checked);
       for(const part of ['Hour','Minute'])$('#'+prefix+part).disabled=allDay.checked;
@@ -735,16 +736,6 @@ function bindEventTime(automatic){
     $('#fEndDate').dispatchEvent(new Event('input',{bubbles:true}));
   };
   toggle();
-}
-function allDayRange(first,last,timezone){
-  if(!first||!last||last<first)throw new Error('全天行程的結束日期不可早於開始日期');
-  function midnight(key){
-    const [year,month,day]=key.split('-').map(Number);
-    const instant=fromZoned({year,month,day,hour:0,minute:0,second:0},timezone);
-    if(!instant)throw new Error('指定時區沒有此日期的午夜，請調整日期');
-    return instant.toISOString();
-  }
-  return {start_at:midnight(first),end_at:midnight(shiftDay(last,1))};
 }
 function categoryHtml(value=''){return `<label for="fCategory">分類</label><div class="input-action"><input id="fCategory" list="categoryOptions" value="${esc(value)}" maxlength="40" placeholder="搜尋或輸入分類"><button id="editorNewCategory" type="button" class="secondary" aria-label="加入分類">＋</button></div><datalist id="categoryOptions">${state.categories.map(c=>`<option value="${esc(c)}"></option>`).join('')}</datalist>`}
 function attachmentRows(items){return items.map((a,i)=>`<div class="attachment">${icon('clip')}<div class="attachment-body"><button class="attachment-download" type="button" data-attachment-index="${i}" aria-label="下載 ${esc(a.name||'附件')}">${esc(a.name||'附件')}</button><p class="attachment-status hint" role="status"></p></div><span class="meta">${bytes(a.size)}</span></div>`).join('')}
@@ -800,8 +791,10 @@ async function openEditor(kind,item=null){
   $('#editorStatus').hidden=true;$('#editorStatus').textContent='';
   $('#editorTitle').textContent=(state.editing.existing?'編輯':'新增')+(kind==='events'?'行程':'備註');$('#saveItemBtn').textContent=kind==='events'?'儲存行程':'儲存備註';$('#deleteItemBtn').classList.toggle('hidden',!state.editing.existing);$('#discardDraftBtn').classList.toggle('hidden',!restored);
   let content=`<label for="fTitle">標題</label><input id="fTitle" maxlength="300" required value="${esc(value.title)}" placeholder="${kind==='events'?'行程名稱':'備註標題'}">`;
-  if(kind==='events'&&value.title?.startsWith('待排程｜'))content+='<p class="hint">目前為暫定提醒時間。請調整開始和結束時間，儲存後會移除「待排程」標記。</p>';
-  if(kind==='events')content+=`<div class="check-row"><label><input id="fAllDay" type="checkbox" ${value.all_day?'checked':''}>全天</label><label><input id="fCompleted" type="checkbox" ${value.completed?'checked':''}>已完成</label></div>${dateTimeHtml('fStart','開始',value.start_at)}${dateTimeHtml('fEnd','結束',value.all_day&&value.end_at?new Date(Date.parse(value.end_at)-1).toISOString():(value.end_at||new Date(Date.parse(value.start_at)+3600000).toISOString()))}<div id="duration" class="duration" role="group" aria-label="快速設定時長"><span>時長</span><button type="button" data-minutes="30">30 分鐘</button><button type="button" data-minutes="60">1 小時</button><button type="button" data-minutes="90">1.5 小時</button><button type="button" data-minutes="120">2 小時</button></div>
+  const untimed=kind==='events'&&unscheduled(value);
+  if(untimed)content+='<p class="hint">尚未指定時間，也不會發送提醒。取消勾選「不指定時間」即可設定起訖時間，需要通知時請勾選下方提醒。</p>';
+  else if(kind==='events'&&value.title?.startsWith('待排程｜'))content+='<p class="hint">目前為暫定提醒時間。請調整開始和結束時間，儲存後會移除「待排程」標記。</p>';
+  if(kind==='events')content+=`<div class="check-row"><label><input id="fAllDay" type="checkbox" ${value.all_day?'checked':''}>${untimed?'不指定時間':'全天'}</label><label><input id="fCompleted" type="checkbox" ${value.completed?'checked':''}>已完成</label></div>${dateTimeHtml('fStart','開始',value.start_at)}${dateTimeHtml('fEnd','結束',value.all_day&&value.end_at?new Date(Date.parse(value.end_at)-1).toISOString():(value.end_at||new Date(Date.parse(value.start_at)+3600000).toISOString()))}<div id="duration" class="duration" role="group" aria-label="快速設定時長"><span>時長</span><button type="button" data-minutes="30">30 分鐘</button><button type="button" data-minutes="60">1 小時</button><button type="button" data-minutes="90">1.5 小時</button><button type="button" data-minutes="120">2 小時</button></div>
     ${categoryHtml(value.category)}
     <label for="fDescription">備註</label>
     <textarea id="fDescription" maxlength="30000" rows="2" placeholder="輸入這項行程的備註（選填）"></textarea>
@@ -818,7 +811,7 @@ async function openEditor(kind,item=null){
     const fields=new Map(editorDraftFields().map(el=>[draftFieldId(el),el]));
     raw.fields.forEach(([key,result])=>{const el=fields.get(key);if(!el)return;if(el.type==='checkbox')el.checked=result===true;else if(typeof result==='string')el.value=result});
   }
-  if(kind==='events')bindEventTime(!state.editing.existing&&!restored);
+  if(kind==='events')bindEventTime((!state.editing.existing||untimed)&&!restored,untimed);
   $('#editorFields').oninput=()=>{state.editing.dirty=true;$('#discardDraftBtn').classList.remove('hidden');clearTimeout(draftTimer);draftTimer=setTimeout(()=>{task(persistDraft)},350)};
   if(state.workspace?.role==='viewer'){
     $('#editorTitle').textContent=kind==='events'?'查看行程':'查看備註';
@@ -834,7 +827,7 @@ function readEditor(validate=true){
     item.all_day=$('#fAllDay').checked;
     if(item.all_day)Object.assign(item,allDayRange($('#fStartDate').value,$('#fEndDate').value,state.timezone));
     else{item.start_at=readDateTime('fStart');item.end_at=readDateTime('fEnd')}
-    if(validate&&item.end_at<item.start_at)throw new Error('結束時間不可早於開始時間');item.title=scheduledTitle(ed.item,item);item.repeat_rule=$('#fRepeat').value;item.location=$('#fLocation').value;item.description=$('#fDescription').value;item.reminder_minutes=$$('input[name="reminder"]:checked').map(x=>Number(x.value));
+    if(validate&&item.end_at<item.start_at)throw new Error('結束時間不可早於開始時間');item.title=scheduledTitle(ed.item,item);item.repeat_rule=$('#fRepeat').value;item.location=$('#fLocation').value;item.description=$('#fDescription').value;item.reminder_minutes=item.all_day&&unscheduled(ed.item)?[]:$$('input[name="reminder"]:checked').map(x=>Number(x.value));
   }else {item.content=$('#fContent').value;item.tags=$('#fTags').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean);item.pinned=$('#fPinned').checked;item.reminder_at=readDateTime('fReminderAt',true)}
   return item;
 }

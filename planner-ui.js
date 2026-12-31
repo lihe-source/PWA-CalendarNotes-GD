@@ -1,7 +1,17 @@
-import {dateKeyInZone,occursOn,zonedParts} from './recurrence.js';
+import {fromZoned,dateKeyInZone,occursOn,zonedParts} from './recurrence.js';
 
 export function shiftDay(key, days){
   const date=new Date(key+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+days);return date.toISOString().slice(0,10);
+}
+export function allDayRange(first,last,timezone){
+  if(!first||!last||last<first)throw new Error('全天行程的結束日期不可早於開始日期');
+  function midnight(key){
+    const [year,month,day]=key.split('-').map(Number);
+    const instant=fromZoned({year,month,day,hour:0,minute:0,second:0},timezone);
+    if(!instant)throw new Error('指定時區沒有此日期的午夜，請調整日期');
+    return instant.toISOString();
+  }
+  return {start_at:midnight(first),end_at:midnight(shiftDay(last,1))};
 }
 export function normalizeSearch(value){
   return String(value??'').normalize('NFKC').trim().toLocaleLowerCase('zh-TW');
