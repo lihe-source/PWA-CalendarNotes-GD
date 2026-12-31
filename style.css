@@ -609,3 +609,44 @@ kbd{font:inherit;font-size:.82rem;padding:4px 8px;border-radius:6px;background:v
 #wallpaperDialog .dialog-actions{justify-content:space-between;flex-wrap:wrap}
 #wallpaperStatus{flex:1;min-width:160px}
 #downloadWallpaper{flex:none;min-height:45px}
+
+/* Desktop capture. The same panel moves between the floating document and the calendar. */
+#floatBtn,#floatPanel{display:none}
+@media(min-width:761px) and (min-height:521px){
+  body[data-view=calendar] #floatBtn{display:inline-flex;font-weight:600;font-size:.92rem;white-space:nowrap}
+  #floatBtn[aria-pressed=true]{background:var(--primary);color:var(--primary-text);border-color:transparent}
+  body[data-view=calendar] #floatPanel{display:grid;position:fixed;right:18px;bottom:18px;z-index:600;width:374px;height:min(525px,calc(100dvh - 105px));min-width:295px;max-width:calc(100vw - 36px);min-height:360px;max-height:calc(100dvh - 95px);resize:both;border-radius:18px;border:1px solid var(--line);box-shadow:0 14px 50px #06192042}
+}
+body.float-window #floatPanel{display:grid;height:100dvh;width:100%}
+#floatPanel{container-type:inline-size;grid-template-rows:auto auto minmax(90px,1fr) auto;overflow:auto;color:var(--text);background:var(--panel);font-size:.92rem;overscroll-behavior:contain}
+.float-head,.float-section,.float-tools{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.float-head{padding:4px 6px 4px 16px;background:var(--soft);color:var(--ink)}
+#floatDate{font-size:1rem;line-height:1.35;margin:0;letter-spacing:0;font-variant-numeric:tabular-nums}
+#floatClose{font-size:1.5rem;padding:0;min-width:45px;min-height:45px;border:none;background:none}
+#floatPanel label{margin:0;color:var(--text);font-size:.92rem}
+.float-section{padding:10px 16px 6px}
+.float-section span{font-size:.8rem;color:var(--muted)}
+#floatRows{overflow:auto;overscroll-behavior:contain;padding:0 9px 6px;min-width:0}
+#floatRows p{text-align:center;color:var(--muted);margin:22px 0}
+#floatRows button{width:100%;min-width:0;min-height:46px;background:none;border:none;border-radius:9px;justify-content:flex-start;gap:9px;padding:6px 8px;text-align:left}
+#floatRows button:hover,#floatClose:hover{background:var(--panel2)}
+#floatRows button::before{content:'';width:7px;height:7px;border-radius:100%;background:var(--muted);flex:none}
+#floatRows button.pending::before{background:var(--ink);box-shadow:0 0 0 3px var(--soft)}
+#floatRows button span{flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#floatRows button.done span{color:var(--muted);text-decoration:line-through;font-style:italic}
+#floatRows small{flex:none;color:var(--muted);font-size:.78rem;font-variant-numeric:tabular-nums}
+#floatRows button.pending small{color:var(--ink)}
+.float-compose{border-top:1px solid var(--line);padding:0 14px 12px;background:var(--panel2)}
+.float-compose .float-section{padding-inline:0}
+.float-compose label[for=floatInput]{font-weight:650}
+#floatInput{display:block;min-height:68px;height:clamp(68px,17dvh,96px);resize:none;line-height:1.45}
+.float-tools{display:grid;grid-template-columns:auto minmax(0,1fr) auto;margin-top:8px}
+.float-tools :is(button,select,input){padding:7px 10px;min-height:45px;font-size:.9rem}
+#floatClock{grid-column:1/-1}
+#floatStatus{font-size:.81rem;line-height:1.45;color:var(--muted);margin:7px 0 0;overflow-wrap:anywhere}
+#floatStatus[data-error=true]{color:var(--danger)}
+@container (max-width:300px){
+  #floatDate{font-size:.9rem}
+  .float-tools label,.float-compose .float-section span{display:none}
+  .float-tools{grid-template-columns:minmax(0,1fr) auto}
+}

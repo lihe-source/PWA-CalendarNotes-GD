@@ -1,3 +1,4 @@
+import {bindFloat,scheduledTitle} from './floating.js';
 import {drawWallpaper} from './wallpaper.js';
 import {initializeStore,setScope,getScope,all,getMeta,setMeta,listQueue,applyRemote,replaceSnapshot,readLegacy,migrateLegacy,acknowledge,guestRecords} from './db.js';
 import {api,saveRemote,deleteRemote,flushQueue} from './api.js';
@@ -53,6 +54,7 @@ async function loadLocal(){
     }
   }
   if(scope!==loadedScope){
+    if(floatPanel?.visible)floatPanel.close();
     if($('#wallpaperDialog').open)$('#wallpaperDialog').close();
     for(const entry of [...undoStack])forgetDeletion(entry);
     loadedScope=scope;state.filter='all';noteLimit=eventLimit=PAGE_SIZE;
@@ -86,11 +88,11 @@ async function boot(){
   prepareLogin().then(()=>{state.authReady=true;renderSettings();if(state.profile&&!connected())task(()=>resumeAutomaticLogin())}).catch(()=>{state.authReady=true;renderSettings()});
   if(state.profile&&connected()&&navigator.onLine)task(()=>resumeAutomaticLogin());
   else status(state.profile?'本機資料已載入；連線後自動同步':'本機模式 · 登入後可同步');
-  setInterval(()=>{if(document.visibilityState==='visible'&&connected()&&navigator.onLine&&!state.restoring)task(()=>syncAll(false))},cfg.AUTO_SYNC_INTERVAL_MS);
+  setInterval(()=>{if((document.visibilityState==='visible'||floatPanel?.visible)&&connected()&&navigator.onLine&&!state.restoring)task(()=>syncAll(false))},cfg.AUTO_SYNC_INTERVAL_MS);
   addEventListener('online',()=>{status('已連線，準備同步…');task(()=>prepareLogin().finally(()=>{state.authReady=true;renderSettings()}));if(state.profile)task(()=>resumeAutomaticLogin());task(()=>checkUpdate(true))});
   setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine)task(()=>checkUpdate(true))},30*60*1000);
-  setInterval(()=>{if(document.visibilityState==='visible')refreshToday()},60000);
-  addEventListener('offline',()=>status('離線模式 · 修改保留在此裝置'));
+  setInterval(()=>{if(document.visibilityState==='visible'||floatPanel?.visible)refreshToday()},60000);
+  addEventListener('offline',()=>{status('離線模式 · 修改保留在此裝置');floatPanel?.render()});
   document.addEventListener('visibilitychange',()=>{
     if(document.visibilityState==='hidden'){
       if(state.editing?.dirty&&!state.editing.closing){clearTimeout(draftTimer);task(persistDraft)}
@@ -99,7 +101,7 @@ async function boot(){
     refreshToday();task(()=>checkUpdate(true));
     if(state.profile&&navigator.onLine)task(()=>resumeAutomaticLogin());
   });
-  addEventListener('beforeunload',e=>{if(state.saving||state.restoring){e.preventDefault();e.returnValue=''}});
+  addEventListener('beforeunload',e=>{if(state.saving||state.restoring||floatPanel?.busy){e.preventDefault();e.returnValue=''}});
   openDeepLink(location.href);
 }
 function bindSearch(field,clear,render){
@@ -203,7 +205,7 @@ function bindNavigation(){
   document.addEventListener('keydown',handleKeys);
 }
 function handleKeys(e){
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.altKey)return;
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.altKey||e.target.closest?.('#floatPanel'))return;
   if($('#editorDialog').open){
     if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.repeat&&canEdit()){
       e.preventDefault();$('#editorForm').requestSubmit();
@@ -289,7 +291,38 @@ function bindWallpaper(){
     }
   };
 }
+let floatPanel=null;
+function floatContext(){
+  const day=today(),scope=getScope(),viewer=state.workspace?.role==='viewer';
+  const writable=canEdit()&&scope===loadedScope&&!state.backingUp&&!state.editing;
+  const hint=!state.profile?'本機模式，未啟用雲端推播。':!navigator.onLine?'離線中，需在提醒前完成同步。':
+    !state.workspace||!connected()?'需連線工作區並同步才能推播。':'';
+  return {scope,day,zone:state.timezone,events:scope===loadedScope?state.events:[],items:()=>scope===loadedScope?eventsOn(day):[],format:formatTime,
+    dialog:!!$('dialog[open]'),writable,hint,blocked:viewer?'目前工作區為唯讀。':state.editing?'請先完成行事曆編輯。':'正在更新資料，請稍候。'};
+}
+async function commitFloat(item,scope){
+  if(scope!==getScope()||scope!==loadedScope)throw new Error('ACCOUNT_CHANGED');
+  if(!canEdit()||state.editing||state.backingUp)throw new Error('請稍後再儲存。');
+  eventJobs.add(item.id);
+  try{await saveRemote('events',item,{scope,base:null})}
+  finally{eventJobs.delete(item.id)}
+}
+async function refreshFloat(scope){
+  if(scope!==getScope())return;
+  syncEventChanges(scope);
+  await loadLocal();
+  if(scope!==getScope())return;
+  renderAll();await updateQueueStatus();
+}
+function editFloat(item){
+  if(state.editing||state.restoring||state.saving||state.switching)return;
+  showView('calendar');
+  selectDate(eventsOn(today()).includes(item)?today():dateKeyInZone(item.start_at,state.timezone));
+  task(()=>openEditor('events',item));
+}
 function bindUi(){
+  floatPanel=bindFloat({root:document,host:window,context:floatContext,commit:commitFloat,refresh:refreshFloat,edit:editFloat,
+    subscription:subscriptionState,onIdle:activateReadyUpdate,explain:friendly});
   bindNavigation();bindWallpaper();
   $('#notesList').onclick=e=>{
     if(e.target.closest('[data-reset-notes]')){resetNotes();return}
@@ -310,7 +343,7 @@ function bindUi(){
   $('#quickAddBtn').onclick=()=>{if(canEdit()){$('#quickDate').textContent=dayLabel(state.selected);$('#quickDialog').showModal()}};$('#quickClose').onclick=()=>$('#quickDialog').close();$('#quickDialog').addEventListener('close',activateReadyUpdate);
   $('#quickEvent').onclick=()=>{$('#quickDialog').close();task(()=>openEditor('events'))};$('#quickNote').onclick=()=>{$('#quickDialog').close();task(()=>openEditor('notes'))};
   $('#editorForm').onsubmit=e=>{e.preventDefault();task(saveEditor)};$('#editorCloseBtn').onclick=()=>task(closeEditor);$('#editorCancelBtn').onclick=()=>task(closeEditor);
-  $('#editorDialog').addEventListener('cancel',e=>{e.preventDefault();task(closeEditor)});$('#editorDialog').addEventListener('close',()=>{setupViewport();activateReadyUpdate();if(deferredConnection&&!state.editing&&state.profile){deferredConnection=false;task(()=>resumeAutomaticLogin())}});
+  $('#editorDialog').addEventListener('cancel',e=>{e.preventDefault();task(closeEditor)});$('#editorDialog').addEventListener('close',()=>{setupViewport();floatPanel?.render();activateReadyUpdate();if(deferredConnection&&!state.editing&&state.profile){deferredConnection=false;task(()=>resumeAutomaticLogin())}});
   $('#deleteItemBtn').onclick=()=>task(deleteEditor);$('#discardDraftBtn').onclick=()=>task(async()=>{const ed=state.editing;if(state.saving||!ed||ed.scope!==getScope())return;if(!confirm('捨棄這份未完成的草稿？'))return;clearTimeout(draftTimer);await setMeta(ed.key,null);state.editing=null;closeEditorDialog();toast('草稿已捨棄')});$('#cancelUploadBtn').onclick=()=>uploadController?.abort();
   $('#googleLoginBtn').onclick=()=>login(profile=>task(()=>onLogin(profile)),e=>toast(friendly(e)));$('#googleLogoutBtn').onclick=()=>task(signOut);
   $('#verifyDriveBtn').onclick=()=>task(joinFolder);$('#backupBtn').onclick=()=>task(backupNow);$('#restoreBtn').onclick=()=>task(previewCloudRestore);
@@ -338,8 +371,8 @@ function bindUi(){
     }
   },{passive:true});
 }
-function applyTheme(theme){const value=theme==='light'?'light':'dark';document.documentElement.dataset.theme=value;localStorage.setItem('calendarNotesTheme',value);document.querySelector('meta[name="theme-color"]').content=value==='light'?'#f3f7f6':'#111a24';document.querySelectorAll('.theme-option').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeChoice===value)))}
-function applyStyle(style){if(![...$('#uiStyleSelect').options].some(o=>o.value===style))style='mint';document.documentElement.dataset.uiStyle=style;$('#uiStyleSelect').value=style;localStorage.setItem('calendarNotesUiStyleV2',style)}
+function applyTheme(theme){const value=theme==='light'?'light':'dark';document.documentElement.dataset.theme=value;floatPanel?.syncStyle();localStorage.setItem('calendarNotesTheme',value);document.querySelector('meta[name="theme-color"]').content=value==='light'?'#f3f7f6':'#111a24';document.querySelectorAll('.theme-option').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeChoice===value)))}
+function applyStyle(style){if(![...$('#uiStyleSelect').options].some(o=>o.value===style))style='mint';document.documentElement.dataset.uiStyle=style;floatPanel?.syncStyle();$('#uiStyleSelect').value=style;localStorage.setItem('calendarNotesUiStyleV2',style)}
 function showView(name){
   if(!['calendar','notes','settings'].includes(name))return;
   state.view=name;document.body.dataset.view=name;
@@ -368,6 +401,7 @@ function changeMonth(delta){
 }
 function selectToday(){activeDay=today();selectDate(activeDay)}
 function refreshToday(){
+  floatPanel?.render();
   const now=today();if(activeDay===now||!state.selected)return;
   const follow=state.selected===activeDay&&!state.editing&&!$('#eventSearch').value;
   activeDay=now;
@@ -638,6 +672,7 @@ function renderNotes(){
   for(const card of box.querySelectorAll('[data-note-id]'))for(const button of card.querySelectorAll('button:not(.note-open)'))button.disabled=!canEdit()||noteJobs.has(card.dataset.noteId);
 }
 function renderSettings(){
+  floatPanel?.render();
   const p=state.profile,auth=getAuthState(),active=connected(),automatic=auth.persistent||auth.phase==='legacy-auto',retrying=auth.phase==='temporarily-unavailable'||auth.phase==='offline';$('#googleIdentityCard').classList.toggle('hidden',!p);$('#googleLoginBtn').classList.toggle('hidden',!!p&&active);$('#googleLogoutBtn').classList.toggle('hidden',!p);$('#googleLoginBtn').textContent=p?'重新授權 Google':'首次連線 Google';
   if(p){$('#googleIdentityName').textContent=p.name||p.email;$('#googleIdentityEmail').textContent=p.email||'';$('#googleIdentityBadge').textContent=state.authBusy?'登入中':retrying?'待重試':active?(automatic?'自動登入':'已連線'):'需授權';$('#googleAvatarFallback').textContent=(p.name||p.email||'G')[0];$('#navAvatar').textContent=(p.name||p.email||'G')[0];$('#navName').textContent=p.name||'Google 使用者'}else{$('#navAvatar').textContent='○';$('#navName').textContent='本機模式'}
   $('#googleStatus').textContent=state.authBusy?'正在背景恢復 Google 登入與共享資料…':retrying?'目前離線或服務暫時無法連線；稍後會自動重試。':p?(active?'帳號已連線，資料會在背景同步。':'授權已失效；本機資料仍保留。'):'首次使用需完成一次 Google 授權。';
@@ -765,6 +800,7 @@ async function openEditor(kind,item=null){
   $('#editorStatus').hidden=true;$('#editorStatus').textContent='';
   $('#editorTitle').textContent=(state.editing.existing?'編輯':'新增')+(kind==='events'?'行程':'備註');$('#saveItemBtn').textContent=kind==='events'?'儲存行程':'儲存備註';$('#deleteItemBtn').classList.toggle('hidden',!state.editing.existing);$('#discardDraftBtn').classList.toggle('hidden',!restored);
   let content=`<label for="fTitle">標題</label><input id="fTitle" maxlength="300" required value="${esc(value.title)}" placeholder="${kind==='events'?'行程名稱':'備註標題'}">`;
+  if(kind==='events'&&value.title?.startsWith('待排程｜'))content+='<p class="hint">目前為暫定提醒時間。請調整開始和結束時間，儲存後會移除「待排程」標記。</p>';
   if(kind==='events')content+=`<div class="check-row"><label><input id="fAllDay" type="checkbox" ${value.all_day?'checked':''}>全天</label><label><input id="fCompleted" type="checkbox" ${value.completed?'checked':''}>已完成</label></div>${dateTimeHtml('fStart','開始',value.start_at)}${dateTimeHtml('fEnd','結束',value.all_day&&value.end_at?new Date(Date.parse(value.end_at)-1).toISOString():(value.end_at||new Date(Date.parse(value.start_at)+3600000).toISOString()))}<div id="duration" class="duration" role="group" aria-label="快速設定時長"><span>時長</span><button type="button" data-minutes="30">30 分鐘</button><button type="button" data-minutes="60">1 小時</button><button type="button" data-minutes="90">1.5 小時</button><button type="button" data-minutes="120">2 小時</button></div>
     ${categoryHtml(value.category)}
     <label for="fDescription">備註</label>
@@ -798,7 +834,7 @@ function readEditor(validate=true){
     item.all_day=$('#fAllDay').checked;
     if(item.all_day)Object.assign(item,allDayRange($('#fStartDate').value,$('#fEndDate').value,state.timezone));
     else{item.start_at=readDateTime('fStart');item.end_at=readDateTime('fEnd')}
-    if(validate&&item.end_at<item.start_at)throw new Error('結束時間不可早於開始時間');item.repeat_rule=$('#fRepeat').value;item.location=$('#fLocation').value;item.description=$('#fDescription').value;item.reminder_minutes=$$('input[name="reminder"]:checked').map(x=>Number(x.value));
+    if(validate&&item.end_at<item.start_at)throw new Error('結束時間不可早於開始時間');item.title=scheduledTitle(ed.item,item);item.repeat_rule=$('#fRepeat').value;item.location=$('#fLocation').value;item.description=$('#fDescription').value;item.reminder_minutes=$$('input[name="reminder"]:checked').map(x=>Number(x.value));
   }else {item.content=$('#fContent').value;item.tags=$('#fTags').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean);item.pinned=$('#fPinned').checked;item.reminder_at=readDateTime('fReminderAt',true)}
   return item;
 }
@@ -992,7 +1028,7 @@ async function checkUpdate(silent=false,force=false){
     activateReadyUpdate();
   })().catch(e=>{$('#latestVersion').textContent='暫時無法檢查';$('#updateStatus').textContent='離線時可繼續使用；連線後會再次檢查。';if(!silent)throw e}).finally(()=>{updatePromise=null;for(const button of [$('#checkUpdateBtn'),$('#forceUpdateBtn')])button.disabled=false});return updatePromise;
 }
-function updateBusy(){return !!(state.editing||state.saving||state.restoring||state.backingUp||state.syncing||state.switching||state.authBusy||eventJobs.size||undoStack.length||$('#wallpaperDialog').open||noteJobs.size||$('#jumpDialog').open||$('#quickDialog').open||$('#restoreDialog').open);}
+function updateBusy(){return !!(floatPanel?.busy||state.editing||state.saving||state.restoring||state.backingUp||state.syncing||state.switching||state.authBusy||eventJobs.size||undoStack.length||$('#wallpaperDialog').open||noteJobs.size||$('#jumpDialog').open||$('#quickDialog').open||$('#restoreDialog').open);}
 function activateReadyUpdate(){
   if(!registration?.waiting&&!reloadPending)return;
   if(updateBusy()){$('#updateStatus').textContent='新版本已準備完成；操作結束後自動更新。';return;}

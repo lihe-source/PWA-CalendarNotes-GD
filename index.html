@@ -32,7 +32,7 @@
 <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
 </defs></svg>
 <div id="appShell">
-<header class="app-header"><div class="brand"><img src="icon-192.png" alt="" width="40" height="40"><div><h1>行事曆・備註</h1><button id="statusBtn" class="status-link" title="查看同步狀態"><span id="statusLine">本機資料載入中…</span></button></div></div><div class="header-actions"><button id="wallpaperBtn" type="button" aria-haspopup="dialog" title="匯出完整月份的 PNG 桌布"><svg><use href="#i-camera"/></svg>月曆截圖</button><span id="headerVersion" class="version"></span><button id="syncBtn" class="icon-btn" aria-label="同步" title="立即同步"><svg><use href="#i-sync"/></svg></button></div></header>
+<header class="app-header"><div class="brand"><img src="icon-192.png" alt="" width="40" height="40"><div><h1>行事曆・備註</h1><button id="statusBtn" class="status-link" title="查看同步狀態"><span id="statusLine">本機資料載入中…</span></button></div></div><div class="header-actions"><button id="floatBtn" type="button" aria-pressed="false" title="開關代辦懸浮小窗"><svg aria-hidden="true"><use href="#i-list"/></svg>代辦小窗</button><button id="wallpaperBtn" type="button" aria-haspopup="dialog" title="匯出完整月份的 PNG 桌布"><svg><use href="#i-camera"/></svg>月曆截圖</button><span id="headerVersion" class="version"></span><button id="syncBtn" class="icon-btn" aria-label="同步" title="立即同步"><svg><use href="#i-sync"/></svg></button></div></header>
 <nav class="bottom-nav" aria-label="主要導覽">
 <button data-view="calendar" class="nav-btn active" aria-current="page"><svg><use href="#i-calendar"/></svg><span>行事曆</span></button>
 <button data-view="notes" class="nav-btn"><svg><use href="#i-note"/></svg><span>備註</span></button>
@@ -109,6 +109,25 @@
 <button id="nextYear" class="icon-btn" aria-label="下一年"><svg><use href="#i-arrow"/></svg></button></div>
 <div id="jumpMonths" role="group" aria-label="月份"></div>
 </div></dialog>
+<aside id="floatPanel" hidden aria-labelledby="floatDate">
+  <div class="float-head"><h2 id="floatDate"></h2><button type="button" id="floatClose" aria-label="關閉代辦小窗">×</button></div>
+  <div class="float-section"><strong>今日紀錄</strong><span id="floatCount"></span></div>
+  <div id="floatRows" tabindex="0" aria-label="今日紀錄，點選項目可編輯排程"></div>
+  <div class="float-compose">
+    <div class="float-section"><label for="floatInput">新增代辦</label><span>Shift + Enter 換行</span></div>
+    <textarea id="floatInput" rows="3" placeholder="輸入或貼上內容，按 Enter 儲存" aria-describedby="floatStatus"></textarea>
+    <div class="float-tools">
+      <label for="floatDelay">提醒</label>
+      <select id="floatDelay">
+        <option value="10">10 分鐘後</option><option value="30" selected>30 分鐘後</option>
+        <option value="60">1 小時後</option><option value="custom">今天指定時間</option>
+      </select>
+      <button type="button" class="primary" id="floatSave">儲存 ↵</button>
+      <input hidden id="floatClock" type="time" aria-label="指定今天的提醒時間">
+    </div>
+    <p id="floatStatus" role="status"></p>
+  </div>
+</aside>
 <dialog id="editorDialog" aria-labelledby="editorTitle"><form id="editorForm"><div class="dialog-head"><h2 id="editorTitle">新增行程</h2><button type="button" id="editorCloseBtn" class="icon-btn" aria-label="關閉"><svg><use href="#i-close"/></svg></button></div><div id="editorFields"></div><p id="editorStatus" role="status" hidden></p><div id="uploadPanel" class="hidden"><span id="uploadStatus"></span><progress id="uploadProgress" max="100" value="0"></progress><button type="button" id="cancelUploadBtn" class="secondary">取消上傳</button></div><div class="dialog-actions"><button type="button" id="deleteItemBtn" class="danger hidden">刪除</button><button type="button" id="discardDraftBtn" class="secondary hidden">捨棄草稿</button><span class="spacer"></span><button type="button" id="editorCancelBtn" class="secondary">關閉</button><button type="submit" id="saveItemBtn" class="primary">儲存</button></div></form></dialog>
 <dialog id="wallpaperDialog" aria-labelledby="wallpaperHeading">
   <div class="dialog-head"><h2 id="wallpaperHeading">月曆截圖</h2><button type="button" id="closeWallpaper" class="icon-btn" aria-label="關閉"><svg><use href="#i-close"/></svg></button></div>

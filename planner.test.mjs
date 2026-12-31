@@ -1,3 +1,4 @@
+import {bindFloat,scheduledTitle} from './floating.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -107,8 +108,9 @@ function appHarness(){
  }
  const nodes=new Map(),fields=[],meta=new Map(),session=new Map(),actions=[];
  const get=s=>{if(!nodes.has(s))nodes.set(s,new Element());return nodes.get(s);};
+ get('#floatPanel').hidden=true;
  const document={body:new Element(),addEventListener(){},activeElement:null,querySelector:get,querySelectorAll:()=>fields,createDocumentFragment:()=>new Element(),createElement:()=>new Element()};
- const defs={getTaiwanHoliday,TAIWAN_HOLIDAY_OFFICIAL_YEARS,dateKeyInZone,occurrenceAt,zonedParts,fromZoned,validTimezone,agendaGroups,draftKey,editorBase,filterNotes,makeDayIndex,matchesSearch,shiftDay,compileSearch,calendarRange,stepPeriod,monthAt,orderDay,tagsOf:note=>note.tags||[],normalizeSearch:v=>v.trim().toLowerCase()};
+ const defs={bindFloat,scheduledTitle,subscriptionState:async()=>({}),getTaiwanHoliday,TAIWAN_HOLIDAY_OFFICIAL_YEARS,dateKeyInZone,occurrenceAt,zonedParts,fromZoned,validTimezone,agendaGroups,draftKey,editorBase,filterNotes,makeDayIndex,matchesSearch,shiftDay,compileSearch,calendarRange,stepPeriod,monthAt,orderDay,tagsOf:note=>note.tags||[],normalizeSearch:v=>v.trim().toLowerCase()};
  const box=vm.createContext({...defs,window:{APP_CONFIG:{DEFAULT_TIMEZONE:'Asia/Taipei'}},document,isAuthenticated:()=>false,getAuthState:()=>({}),matchMedia:()=>({matches:false}),Event,setTimeout,clearTimeout,Date,Error,DOMException,crypto:webcrypto,console,addEventListener:()=>{},cancelAnimationFrame:()=>{},requestAnimationFrame:()=>1,getScope:()=>'a:x',setMeta:async(k,v)=>meta.set(k,v),sessionStorage:{getItem:k=>session.get(k),setItem:(k,v)=>session.set(k,v),removeItem:k=>session.delete(k)},location:{reload:()=>actions.push('reload')}});
  vm.runInContext(strip(read('app.js')).replace(/^boot\(\).*$/m,''),box);
  return {box,document,get,fields,meta,actions,run:s=>vm.runInContext(s,box)};
@@ -137,9 +139,9 @@ test('background worker change waits for editing and download-bearing dialog to 
   t.run("state.editing=null;activateReadyUpdate();activateReadyUpdate()");
   assert.deepEqual(t.actions,['reload']);
 });
-test('offline manifest precaches all 21 correct files and rejects a modified resource',async()=>{
+test('offline manifest precaches all 22 correct files and rejects a modified resource',async()=>{
  const version=JSON.parse(read('version.json'));
- assert.equal(version.build,306);assert.equal(version.version,'V3_6');assert.equal(Object.keys(version.assets).length,21);
+ assert.equal(version.build,307);assert.equal(version.version,'V3_7');assert.equal(Object.keys(version.assets).length,22);
  for(const [path,hash] of Object.entries(version.assets)){
    const bytes=readFileSync(new URL(path==='./'?'./index.html':path,import.meta.url));assert.equal(createHash('sha256').update(bytes).digest('hex'),hash);
  }
@@ -290,9 +292,9 @@ test('unchanged events survive a note-only sync, but edited events replace the c
   assert.equal(t.run("eventsOn('2026-12-24')[0].title"),'after');
 });
 test('manual update refreshes displayed version and both actions become usable again',async()=>{
-  const t=appHarness();Object.assign(t.box.window.APP_CONFIG,{VERSION:'V3_6',BUILD:306});
-  t.box.AbortSignal=AbortSignal;t.box.fetch=async()=>Response.json({version:'V3_6',build:306});
-  await t.box.checkUpdate(true);assert.equal(t.get('#latestVersion').textContent,'V3_6');
+  const t=appHarness();Object.assign(t.box.window.APP_CONFIG,{VERSION:'V3_7',BUILD:307});
+  t.box.AbortSignal=AbortSignal;t.box.fetch=async()=>Response.json({version:'V3_7',build:307});
+  await t.box.checkUpdate(true);assert.equal(t.get('#latestVersion').textContent,'V3_7');
   assert.equal(t.get('#checkUpdateBtn').disabled,false);assert.equal(t.get('#forceUpdateBtn').disabled,false);
   t.get('#jumpDialog').open=true;assert.ok(t.run('updateBusy()'));
 });
@@ -472,4 +474,18 @@ test('start and end have separate compact desktop rows with accessible controls 
   }
   const css=read('style.css');
   assert.match(css,/@media\(min-width:761px\) and \(min-height:521px\)\{\s*\.event-datetime\{[^}]*grid-template-columns:/);
+});
+
+test('float staging uses the calendar queue once, rejects wrong workspace and viewer edits',async()=>{
+  const t=appHarness(),db=dbHarness([]);
+  t.run("loadedScope='a:x'");
+  t.box.saveRemote=(kind,item,guard)=>db.box.stage(kind,item,'put',guard);
+  const event={id:'capture',title:'待排程｜會議',description:'會議\n地點 A',start_at:'2026-12-31T07:00:00Z',reminder_minutes:[0]};
+  await t.box.commitFloat(event,'a:x');
+  assert.equal(db.records.get('capture').description,event.description);
+  assert.equal(db.queue.size,1);assert.equal([...db.queue.values()][0].kind,'events');
+  await assert.rejects(t.box.commitFloat({...event,id:'other'},'b:y'),/ACCOUNT_CHANGED/);
+  t.run("state.workspace={role:'viewer'}");
+  await assert.rejects(t.box.commitFloat({...event,id:'other'},'a:x'));
+  assert.equal(db.queue.size,1);
 });

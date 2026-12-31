@@ -1,0 +1,192 @@
+import {dateKeyInZone,fromZoned} from './recurrence.js';
+import {orderDay} from './planner-ui.js';
+
+// The prefix travels with existing event records, including older clients and backups.
+const PENDING='待排程｜';
+const waiting=e=>e.title?.startsWith(PENDING);
+export function taskDate(day){
+  const dow=['Sun.','Mon.','Tue.','Wed.','Thur.','Fri.','Sat.'][new Date(day+'T12:00:00Z').getUTCDay()];
+  return day.replaceAll('-','/')+' ('+dow+') 代辦事項';
+}
+export function taskTime(choice,zone,now){
+  if(['10','30','60'].includes(choice))return new Date((Math.floor(now.getTime()/60000)+Number(choice))*60000);
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(choice))throw new Error('請選擇提醒時間。');
+  const [year,month,day]=dateKeyInZone(now,zone).split('-').map(Number);
+  const [hour,minute]=choice.split(':').map(Number);
+  const target=fromZoned({year,month,day,hour,minute},zone);
+  if(!target||target<=now)throw new Error('請選今天稍後的時間，或改用「30 分鐘後」。');
+  return target;
+}
+export function createTask(raw,choice,zone,now=new Date(),id=crypto.randomUUID()){
+  if(!raw.trim())throw new Error('請先輸入代辦事項。');
+  if(raw.length>30000)throw new Error('超過 30,000 字元，請分成多筆儲存。');
+  const start=taskTime(choice,zone,now),stamp=now.toISOString();
+  const summary=Array.from(raw.trim().replace(/\s+/gu,' ')).slice(0,120).join('');
+  return {id,title:PENDING+summary,description:raw,category:'',location:'',completed:false,
+    start_at:start.toISOString(),end_at:new Date(+start+1800000).toISOString(),
+    reminder_minutes:[0],repeat_rule:'',all_day:false,attachment_meta:[],
+    created_at:stamp,updated_at:stamp,deleted_at:null,revision:0};
+}
+export function scheduledTitle(before,after){
+  if(!waiting(before)||!waiting(after))return after.title;
+  const changed=!!before.all_day!==!!after.all_day||['start_at','end_at'].some(k=>Date.parse(before[k])!==Date.parse(after[k]));
+  return changed?after.title.slice(PENDING.length).trim()||after.title:after.title;
+}
+export function todayRows(all,dayItems,day,zone){
+  const ids=new Set(dayItems.map(e=>e.id));
+  // A late capture may have a provisional reminder after midnight.
+  const late=all.filter(e=>!ids.has(e.id)&&waiting(e)&&Number.isFinite(Date.parse(e.created_at))&&dateKeyInZone(e.created_at,zone)===day);
+  const rows=[...late,...orderDay(dayItems,day,zone)];
+  const rank=e=>e.completed?2:waiting(e)?0:1;
+  return rows.sort((a,b)=>rank(a)-rank(b)||(rank(a)===0?Date.parse(b.created_at)-Date.parse(a.created_at):0));
+}
+export const submitKey=e=>e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!e.repeat;
+
+// Keep listeners and the persistence pipeline in the owning calendar tab.
+export function bindFloat({root=document,host=window,context,commit,refresh,edit,subscription,onIdle,explain}){
+  const el=id=>root.querySelector('#float'+id);
+  const panel=el('Panel'),toggle=el('Btn'),input=el('Input'),list=el('Rows'),save=el('Save');
+  const heading=el('Date'),count=el('Count');
+  const delay=el('Delay'),clock=el('Clock'),status=el('Status');
+  let pip=null,busy=false,opening=false,scope=null,day='',lastEvents=null,zone='',lastId='',notice='',noticeId='';
+  const message=(text,error=false)=>{status.textContent=text;status.dataset.error=String(error)};
+  const storageKey=()=>new URL('./',root.baseURI).href+':floating:'+scope;
+  function draft(){
+    if(scope===null)return;
+    try{
+      if(input.value)host.sessionStorage.setItem(storageKey(),JSON.stringify([input.value,delay.value,clock.value]));
+      else host.sessionStorage.removeItem(storageKey());
+    }catch{}
+  }
+  function restore(next){
+    if(scope===next)return;
+    scope=next;lastEvents=null;lastId='';notice='';noticeId='';input.value='';delay.value='30';clock.value='';
+    try{
+      const saved=JSON.parse(host.sessionStorage.getItem(storageKey()));
+      if(saved)[input.value,delay.value,clock.value]=saved;
+    }catch{}
+    clock.hidden=delay.value!=='custom';
+  }
+  function close(){
+    draft();panel.hidden=true;toggle.setAttribute('aria-pressed','false');
+    const child=pip;pip=null;
+    if(panel.ownerDocument!==root)root.body.append(panel);
+    if(child&&!child.closed)child.close();
+    onIdle();
+  }
+  function syncStyle(){
+    if(!pip)return;
+    const data=root.documentElement.dataset;
+    Object.assign(pip.document.documentElement.dataset,{theme:data.theme,uiStyle:data.uiStyle});
+  }
+  function render(){
+    if(panel.hidden)return;
+    const ctx=context();
+    if(ctx.scope!==scope){close();restore(ctx.scope);list.replaceChildren();return}
+    syncStyle();
+    input.readOnly=busy||!ctx.writable;
+    save.disabled=delay.disabled=clock.disabled=input.readOnly;
+    if(noticeId&&!busy&&(day!==ctx.day||!ctx.events.some(e=>e.id===noticeId&&waiting(e)&&!e.completed))){
+      notice='';noticeId='';
+    }
+    if(!ctx.writable)message(ctx.blocked);
+    else if(status.dataset.error!=='true')message(notice||'點上方項目可回行事曆排程。'+ctx.hint);
+    if(day===ctx.day&&lastEvents===ctx.events&&zone===ctx.zone)return;
+    day=ctx.day;lastEvents=ctx.events;zone=ctx.zone;
+    heading.textContent=taskDate(day);
+    const items=todayRows(ctx.events,ctx.items(),day,zone);
+    count.textContent=items.filter(e=>!e.completed).length+' 未完成 / '+items.length+' 筆';
+    const doc=panel.ownerDocument,fragment=doc.createDocumentFragment();
+    if(!items.length){
+      const p=doc.createElement('p');p.textContent='今天還沒有紀錄';fragment.append(p);
+    }
+    for(const e of items){
+      const btn=doc.createElement('button'),label=doc.createElement('span'),time=doc.createElement('small');
+      btn.type='button';btn.dataset.id=e.id;btn.title=e.title+' · 點選編輯排程';
+      btn.className=e.completed?'done':waiting(e)?'pending':'';
+      label.textContent=waiting(e)?e.title.slice(PENDING.length):e.title;
+      const date=dateKeyInZone(e.start_at,zone);
+      const stamp=e.all_day?'全天':!e.repeat_rule&&date<day?'跨日':(!e.repeat_rule&&date>day?'明天 ':'')+ctx.format(e.start_at);
+      time.textContent=(e.completed?'✓ ':waiting(e)?'待排 ':'')+stamp;
+      btn.append(label,time);fragment.append(btn);
+    }
+    list.replaceChildren(fragment);
+    if(lastId!==items[0]?.id){lastId=items[0]?.id;list.scrollTop=0}
+  }
+
+  async function open(){
+    if(opening)return;
+    if(!panel.hidden){close();return}
+    opening=true;
+    const initial=context().scope;
+    try{
+      if(host.documentPictureInPicture?.requestWindow){
+        try{
+          const child=await host.documentPictureInPicture.requestWindow({width:382,height:510});
+          if(initial!==context().scope){child.close();return}
+          pip=child;
+          const doc=child.document,link=doc.createElement('link');
+          doc.documentElement.lang='zh-Hant';doc.title='代辦事項';doc.body.className='float-window';
+          link.rel='stylesheet';link.href=new URL('./style.css',root.baseURI).href;doc.head.append(link);
+          child.addEventListener('pagehide',()=>{if(child===pip)close()},{once:true});
+          doc.body.append(panel);
+        }catch{
+          if(pip)close();
+        }
+      }
+      restore(context().scope);
+      panel.hidden=false;toggle.setAttribute('aria-pressed','true');
+      lastEvents=null;status.dataset.error='false';render();
+      if(!input.readOnly)input.focus();
+    }finally{opening=false}
+  }
+  async function submit(){
+    if(busy)return;
+    const ctx=context();
+    if(scope!==ctx.scope||!ctx.writable){render();return}
+    let item;
+    try{item=createTask(input.value,delay.value==='custom'?clock.value:delay.value,ctx.zone)}
+    catch(e){message(e.message,true);return}
+    busy=true;render();
+    try{
+      await commit(item,ctx.scope);
+      if(scope===ctx.scope&&context().scope===ctx.scope){
+        input.value='';draft();delay.value='30';clock.value='';clock.hidden=true;
+        const when=(dateKeyInZone(item.start_at,ctx.zone)!==ctx.day?'明天 ':'')+ctx.format(item.start_at);
+        noticeId=item.id;notice='已存入行事曆，暫定 '+when+' 提醒。請點項目編輯排程。'+ctx.hint;
+        message(notice);
+        subscription().then(info=>{
+          if(scope===ctx.scope&&noticeId===item.id&&notice&&(!info.subscription||info.permission!=='granted')&&!ctx.hint){
+            notice+='此裝置請先在設定啟用通知。';if(status.dataset.error!=='true')message(notice);
+          }
+        }).catch(()=>{});
+      }
+      try{await refresh(ctx.scope)}
+      catch{if(scope===ctx.scope)message('已存入本機，清單更新失敗，請重新同步。',true)}
+    }catch(error){
+      if(scope===ctx.scope)message('未儲存：'+explain(error),true);
+    }finally{
+      busy=false;render();
+      if(!panel.hidden&&!input.readOnly)input.focus();
+      onIdle();
+    }
+  }
+  list.onclick=event=>{
+    const id=event.target.closest('button[data-id]')?.dataset.id,ctx=context();
+    if(!id||busy||scope!==ctx.scope)return;
+    const item=ctx.events.find(e=>e.id===id);
+    if(!item){lastEvents=null;render();return}
+    if(ctx.dialog){message('請先完成主視窗中的操作。',true);host.focus();return}
+    status.dataset.error='false';host.focus();edit(item);
+  };
+  toggle.onclick=open;el('Close').onclick=close;save.onclick=submit;
+  delay.onchange=()=>{clock.hidden=delay.value!=='custom';if(!clock.hidden)clock.focus();draft()};
+  clock.oninput=draft;
+  input.oninput=()=>{draft();notice='';noticeId='';status.dataset.error='false';render()};
+  input.onkeydown=e=>{
+    if(submitKey(e)){e.preventDefault();return submit()}
+    if(e.key==='Enter'&&e.repeat&&!e.isComposing&&!e.shiftKey)e.preventDefault();
+  };
+  panel.onkeydown=e=>{if(e.key==='Escape'&&!e.isComposing){e.preventDefault();close();toggle.focus()}};
+  return {render,close,syncStyle,get visible(){return !panel.hidden},get busy(){return busy||opening||(!panel.hidden&&!!input.value)}};
+}
